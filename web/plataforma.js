@@ -78,7 +78,11 @@ function telaEntrar() {
   // dela nem outro moderador a quem pedir. Quem esquece depende da máquina —
   // `npm run admin -- senha-plataforma` —, e é assim que tem de ser para uma
   // conta que desliga o sistema de uma empresa inteira.
-  c.append(form);
+  // Rótulo de versão: confirma, olhando a tela, que o deploy trouxe este código.
+  const versao = el('p', 'sub', 'versão admin-041');
+  versao.style.marginTop = '1rem';
+  versao.style.fontSize = '0.75rem';
+  c.append(form, versao);
   $('#raiz').replaceChildren(c);
   email.focus();
 }
