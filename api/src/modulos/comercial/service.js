@@ -1,5 +1,5 @@
 import { comContexto } from '../../contexto.js';
-import { ErroDeUso, NaoEncontrado } from '../../http/erros.js';
+import { ErroDeUso, NaoEncontrado, soGestor } from '../../http/erros.js';
 import * as repo from './repository.js';
 import { textoObrigatorio, umDe, uuidValido, areaValida } from '../cadastro/validar.js';
 
@@ -556,4 +556,34 @@ export function descartarAjuste(ctx, corpo = {}) {
   const chave = textoObrigatorio(corpo.chave, 'chave', 200);
   const motivo = corpo.motivo ? textoObrigatorio(corpo.motivo, 'motivo', 300) : null;
   return comContexto(ctx, async (cx) => { await repo.descartar(cx, regra, chave, motivo); return { ok: true }; });
+}
+
+/* ------------------------------------------------------- regras da safra */
+
+export const safraValida = (v, campo = 'safra') => {
+  const s = String(v ?? '').trim();
+  if (!/^\d{2}\/\d{2}$/.test(s)) throw new ErroDeUso('safra deve ser no formato 26/27', campo);
+  return s;
+};
+
+export function regras(ctx, safra) {
+  const s = safraValida(safra);
+  return comContexto(ctx, (cx) => repo.regras(cx, s));
+}
+
+// Mudança de regra vale daqui para frente: grava uma linha nova, a anterior
+// fica no histórico. Só o gestor muda.
+export async function mudarRegra(ctx, safra, chave, corpo = {}) {
+  soGestor(ctx, 'só o gestor muda as regras da safra');
+  const s = safraValida(safra);
+  return comContexto(ctx, async (cx) => {
+    const padrao = await repo.existeRegra(cx, chave);
+    if (!padrao) throw new NaoEncontrado('regra');
+    const valor = corpo.valor;
+    if (valor === undefined || valor === null || typeof valor !== typeof padrao.valor) {
+      throw new ErroDeUso(`valor deve ser ${typeof padrao.valor === 'number' ? 'um número' : typeof padrao.valor === 'boolean' ? 'sim ou não' : 'texto'}`, 'valor');
+    }
+    await repo.gravarRegra(cx, { safra: s, chave, valor, motivo: corpo.motivo ? String(corpo.motivo).slice(0, 300) : null });
+    return (await repo.regras(cx, s)).find((r) => r.chave === chave);
+  });
 }

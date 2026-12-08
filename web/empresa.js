@@ -34,7 +34,7 @@ const dia = (d) => {
   return new Date(s).toLocaleDateString('pt-BR');
 };
 
-const estado = { token: localStorage.getItem(SESSAO), eu: null, aba: 'painel', safra: null };
+const estado = { token: localStorage.getItem(SESSAO), eu: null, aba: 'painel', safra: localStorage.getItem('colheitai.safra') };
 
 async function api(caminho, { metodo = 'GET', corpo } = {}) {
   const resp = await fetch(caminho, {
@@ -239,29 +239,47 @@ function telaNovaSenha(token, subtitulo = 'Escolha uma senha') {
 
 /* ------------------------------------------------------------------ casca */
 
-const ABAS = [
-  ['painel', 'Painel'],
-  ['pedidos', 'Pedidos'],
-  ['carteira', 'Carteira'],
-  ['funil', 'Funil'],
-  ['negocios', 'Negócios'],
-  ['gestao', 'Gestão de carteira'],
-  ['ajustes', 'Ajustes de CRM'],
-  ['catalogo', 'Catálogo'],
-  ['visitas', 'Visitas'],
-  ['caderno', 'Lavoura'],
-  ['campo', 'Do campo'],
-  ['equipe', 'Equipe'],
+// O menu em grupos. Cada entrada aponta para a função que desenha a tela; as
+// telas do CRM de franquia moram nos arquivos empresa-comercial.js e
+// empresa-crm.js, carregados antes deste.
+const GRUPOS = [
+  ['', [['painel', 'Painel'], ['central', 'Central do Dia'], ['agenda', 'Agenda e visitas'], ['registro', 'Registro e IA'], ['aprovacoes', 'Aprovações']]],
+  ['Comercial', [['negocios', 'Negócios'], ['gestao', 'Gestão de carteira'], ['ajustes', 'Ajustes de CRM'], ['clientes', 'Clientes'], ['canais', 'Canais e parceiros'], ['funil', 'Funil']]],
+  ['Operação', [['pedidos', 'Pedidos'], ['carteira', 'Carteira de produtores'], ['catalogo', 'Catálogo']]],
+  ['Oficial', [['oficial', 'Pedidos da companhia'], ['credito', 'Crédito'], ['importacao', 'Importação']]],
+  ['Financeiro', [['contra', 'Contraprestação'], ['caixa', 'Caixa e despesas']]],
+  ['Estoque e campo', [['estoque', 'Estoques'], ['gd', 'Geração de Demanda'], ['rnc', 'Pós-venda e RNC'], ['visitas', 'Visitas'], ['caderno', 'Lavoura'], ['campo', 'Do campo'], ['exportar', 'Exportações']]],
+  ['Gestão', [['equipe', 'Equipe'], ['rentabilidade', 'Rentabilidade'], ['promotor', 'Promotor'], ['mercado', 'Mercado'], ['sync', 'Sincronização'], ['regras', 'Regras da safra'], ['lixeira', 'Lixeira']]],
 ];
+const ABAS = GRUPOS.flatMap(([, itens]) => itens);
+const telas = () => ({
+  painel: telaPainel, pedidos: telaPedidos, carteira: telaCarteira, funil: telaFunil,
+  negocios: telaNegocios, gestao: telaGestaoCarteira, ajustes: telaAjustes,
+  catalogo: telaCatalogo, visitas: telaVisitas, caderno: telaCaderno,
+  campo: telaCampo, equipe: telaEquipe, ...(globalThis.TELAS_CRM ?? {}),
+});
+const SAFRAS = ['24/25', '25/26', '26/27', '27/28'];
 
 function casca() {
   document.body.classList.remove('entrando');
   const lado = el('aside');
   lado.append(el('div', 'marca', 'colheit.ai'));
-  ABAS.forEach(([id, nome]) => {
-    const b = el('button', estado.aba === id ? 'ativa' : '', nome);
-    b.onclick = () => { estado.aba = id; desenhar(); };
-    lado.append(b);
+  const safra = el('select', 'safra-global');
+  safra.setAttribute('aria-label', 'Safra');
+  SAFRAS.forEach((x) => { const o = el('option', null, `Safra ${x}`); o.value = x; safra.append(o); });
+  safra.value = safraAtual();
+  safra.onchange = () => { estado.safra = safra.value; localStorage.setItem('colheitai.safra', safra.value); desenhar(); };
+  lado.append(safra);
+  const existe = telas();
+  GRUPOS.forEach(([grupo, todos]) => {
+    const itens = todos.filter(([id]) => existe[id]);
+    if (!itens.length) return;
+    if (grupo) lado.append(el('div', 'grupo', grupo));
+    itens.forEach(([id, nome]) => {
+      const b = el('button', estado.aba === id ? 'ativa' : '', nome);
+      b.onclick = () => { estado.aba = id; desenhar(); };
+      lado.append(b);
+    });
   });
   const quem = el('div', 'quem');
   quem.append(el('b', null, estado.eu?.nome ?? ''),
@@ -1288,18 +1306,7 @@ async function desenhar() {
 
   const main = casca();
   try {
-    if (estado.aba === 'pedidos') await telaPedidos(main);
-    else if (estado.aba === 'carteira') await telaCarteira(main);
-    else if (estado.aba === 'funil') await telaFunil(main);
-    else if (estado.aba === 'negocios') await telaNegocios(main);
-    else if (estado.aba === 'gestao') await telaGestaoCarteira(main);
-    else if (estado.aba === 'ajustes') await telaAjustes(main);
-    else if (estado.aba === 'catalogo') await telaCatalogo(main);
-    else if (estado.aba === 'visitas') await telaVisitas(main);
-    else if (estado.aba === 'caderno') await telaCaderno(main);
-    else if (estado.aba === 'campo') await telaCampo(main);
-    else if (estado.aba === 'equipe') await telaEquipe(main);
-    else await telaPainel(main);
+    await (telas()[estado.aba] ?? telaPainel)(main);
   } catch (e) {
     main.append(el('p', 'vazio', e.message));
   }

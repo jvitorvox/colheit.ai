@@ -29,3 +29,6 @@ rotasComercial.post('/movimentacoes/:id/cancelar', r((req) => servico.cancelar(r
 rotasComercial.get('/carteira', r((req) => servico.carteira(req.ctx, req.query)));
 rotasComercial.get('/ajustes', r((req) => servico.ajustes(req.ctx, req.query)));
 rotasComercial.post('/ajustes/descartar', r((req) => servico.descartarAjuste(req.ctx, req.body ?? {})));
+
+rotasComercial.get('/regras', r((req) => servico.regras(req.ctx, req.query.safra)));
+rotasComercial.put('/regras/:chave', r((req) => servico.mudarRegra(req.ctx, req.body?.safra, req.params.chave, req.body ?? {})));

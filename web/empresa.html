@@ -16,13 +16,15 @@
 body.entrando #raiz{display:block}
 
 aside{background:var(--papel);border-right:1px solid var(--linha);padding:18px 14px;
-  display:flex;flex-direction:column;gap:4px}
+  display:flex;flex-direction:column;gap:1px;position:sticky;top:0;height:100vh;overflow-y:auto}
 aside .marca{font-size:1.125rem;font-weight:600;color:var(--marca);
   padding:4px 10px 14px;letter-spacing:-.02em}
-aside button{border:none;background:none;text-align:left;padding:10px 12px;
+aside button{border:none;background:none;text-align:left;padding:7px 12px;
   border-radius:10px;color:var(--tinta-2);font-size:.9375rem}
 aside button:hover{background:var(--papel-2)}
 aside button.ativa{background:var(--marca-suave);color:var(--marca);font-weight:600}
+aside .grupo{font-size:.75rem;color:var(--tinta-3);padding:12px 12px 2px}
+aside .safra-global{margin:0 4px 6px;padding:8px 10px;border:1px solid var(--linha-forte,var(--linha));border-radius:10px;background:var(--papel);color:var(--tinta);font:inherit}
 aside .quem{margin-top:auto;padding:12px 10px 0;border-top:1px solid var(--linha);
   font-size:.8125rem;color:var(--tinta-3)}
 aside .quem b{display:block;color:var(--tinta);font-weight:600}
@@ -105,9 +107,10 @@ dialog .fim{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 
 @media (max-width:760px){
   #raiz{grid-template-columns:1fr}
-  aside{flex-direction:row;overflow-x:auto;border-right:none;
+  aside{flex-direction:row;overflow-x:auto;border-right:none;height:auto;z-index:5;
     border-bottom:1px solid var(--linha);padding:10px}
-  aside .marca,aside .quem{display:none}
+  aside .marca,aside .quem,aside .grupo{display:none}
+  aside button{white-space:nowrap}
   main{padding:16px 14px 40px}
 }
 </style>
@@ -116,6 +119,7 @@ dialog .fim{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 <div id="raiz"></div>
 <dialog id="janela"></dialog>
 <script src="/empresa-comercial.js"></script>
+<script src="/empresa-crm.js"></script>
 <script src="/empresa.js"></script>
 </body>
 </html>

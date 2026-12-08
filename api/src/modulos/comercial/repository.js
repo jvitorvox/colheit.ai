@@ -302,3 +302,33 @@ export async function ajustePedidoComNegocioAberto(cx, safra) {
      where n.safra = $1`, [safra]);
   return rows;
 }
+
+/* ------------------------------------------------------- regras da safra */
+
+export async function regras(cx, safra) {
+  const { rows } = await cx.query(`
+    select p.chave, p.descricao, p.valor as padrao, app.regra($1, p.chave) as valor,
+           (select json_agg(json_build_object('valor', r.valor, 'em', r.vigente_desde,
+                    'motivo', r.motivo, 'por', u.nome) order by r.vigente_desde desc)
+              from regra_safra r left join usuario u on u.id = r.criado_por
+             where r.safra = $1 and r.chave = p.chave) as historico
+      from regra_padrao p order by p.chave`, [safra]);
+  return rows;
+}
+
+export async function existeRegra(cx, chave) {
+  const { rows } = await cx.query('select valor from regra_padrao where chave = $1', [chave]);
+  return rows[0] ?? null;
+}
+
+export async function gravarRegra(cx, r) {
+  await cx.query(`
+    insert into regra_safra (tenant_id, safra, chave, valor, criado_por, motivo)
+    values (app.tenant_atual(), $1, $2, $3, app.usuario_atual(), $4)`,
+  [r.safra, r.chave, JSON.stringify(r.valor), r.motivo]);
+}
+
+export async function regra(cx, safra, chave) {
+  const { rows } = await cx.query('select app.regra($1, $2) as v', [safra, chave]);
+  return rows[0]?.v ?? null;
+}

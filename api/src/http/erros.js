@@ -16,6 +16,18 @@ export class NaoEncontrado extends Error {
   }
 }
 
+export class Proibido extends Error {
+  constructor(mensagem = 'só o gestor faz isso') {
+    super(mensagem);
+    this.status = 403;
+  }
+}
+
+/** Gestor (ou job sem usuário) passa; consultor e promotor não. */
+export function soGestor(ctx, mensagem) {
+  if (ctx?.usuario && ctx.papel !== 'gestor') throw new Proibido(mensagem);
+}
+
 export class SemContexto extends Error {
   constructor() {
     super('requisição sem tenant identificado');
