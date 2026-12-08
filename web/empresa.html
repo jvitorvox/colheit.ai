@@ -115,6 +115,15 @@ svg.matriz .nome{font-size:12px;fill:var(--tinta-2)}
 svg.matriz .ponto{fill:var(--sol);stroke:var(--papel);stroke-width:2}
 svg.matriz .ponto.bom{fill:var(--marca)}
 dialog form{max-height:70vh;overflow-y:auto}
+dialog.larga{max-width:860px}
+.grade-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.campo-l{display:grid;gap:4px}
+.linha-produto,.linha-form{display:grid;grid-template-columns:120px 1fr 90px 100px 140px 1.4fr auto;gap:6px;margin:6px 0;align-items:center}
+.linha-form{grid-template-columns:1fr 90px auto}
+.linha-produto input,.linha-produto select,.linha-form input,.linha-form select{padding:8px;min-width:0}
+.vendedores{margin-bottom:12px}
+.total-pe{font-weight:600;margin-top:10px}
+@media (max-width:760px){.linha-produto{grid-template-columns:1fr 1fr}}
 dialog{border:1px solid var(--linha);border-radius:16px;background:var(--papel);
   color:var(--tinta);padding:20px 22px;max-width:440px;width:92vw;box-shadow:var(--sombra)}
 dialog::backdrop{background:rgba(18,26,16,.45)}

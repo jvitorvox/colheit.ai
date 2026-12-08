@@ -37,3 +37,10 @@ rotasComercial.get('/vendedores', r((req) => servico.listarVendedores(req.ctx, r
 rotasComercial.post('/parceiros/:id/vendedores', criado((req) => servico.criarVendedor(req.ctx, req.params.id, req.body ?? {})));
 rotasComercial.get('/canais', r((req) => servico.resumoCanais(req.ctx, req.query)));
 rotasComercial.get('/produtos', r((req) => servico.posicaoProdutos(req.ctx, req.query)));
+
+rotasComercial.post('/lancamentos', criado((req) => servico.lancarFormulario(req.ctx, req.body ?? {})));
+rotasComercial.get('/negocios-compativeis', r((req) => servico.compativeis(req.ctx, req.query)));
+rotasComercial.post('/negocios/:id/nao-relacionar', r((req) => servico.naoRelacionar(req.ctx, req.params.id, req.body ?? {})));
+rotasComercial.get('/pedidos-manuais', r((req) => servico.listarPedidos(req.ctx, req.query)));
+rotasComercial.post('/pedidos-manuais', criado((req) => servico.lancarPedido(req.ctx, req.body ?? {})));
+rotasComercial.patch('/pedidos-manuais/:id', r((req) => servico.atualizarPedido(req.ctx, req.params.id, req.body ?? {})));

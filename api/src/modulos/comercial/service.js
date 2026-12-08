@@ -54,6 +54,8 @@ function formatarNegocio(n) {
     ponderado: volume === null ? null : Math.round(volume * n.prob_efetiva) / 100,
     vinculadoSc: Number(n.vinculado_sc), fecharAte: n.fechar_ate, vencido: !!n.vencido,
     motivo: n.motivo, saldoDe: n.saldo_de, fechadoEm: n.fechado_em, criadoEm: n.criado_em,
+    // O "comercial" do CRM sai do estágio, não é campo à parte.
+    comercial: n.estagio === 'fechado' ? 'Fechado' : ['perdido', 'suspenso'].includes(n.estagio) ? 'Cancelado' : 'Em negociação',
   };
 }
 
@@ -66,6 +68,8 @@ function formatarMov(m) {
     canalId: m.canal_id, canal: m.canal, precoSc: num(m.preco_sc), vencimento: m.vencimento,
     data: m.data, observacao: m.observacao, substituiId: m.substitui_id,
     canceladaEm: m.cancelada_em, motivoCancelamento: m.motivo_cancelamento,
+    origemVolume: m.origem_volume, vendedorRevendaId: m.vendedor_revenda_id, lancamentoId: m.lancamento_id,
+    vendedores: m.vendedores ?? [],
   };
 }
 
@@ -267,7 +271,8 @@ export function vincular(ctx, id, corpo = {}) {
           clienteId: null, tipo: m.tipo, motivoBonif: m.motivo_bonif, produtorId: n.produtor_id,
           negocioId: n.id, safra: m.safra, cultivar: m.cultivar, sacas: m.sacas, canalId: m.canal_id,
           precoSc: m.preco_sc, vencimento: m.vencimento, data: m.data,
-          observacao: m.observacao, substituiId: m.id,
+          observacao: m.observacao, substituiId: m.id, origemVolume: m.origem_volume,
+          vendedorRevendaId: m.vendedor_revenda_id, lancamentoId: m.lancamento_id,
         });
       } else {
         await repo.vincular(cx, m.id, n.id);
@@ -339,89 +344,260 @@ export function manterSaldo(ctx, id) {
  *  - Fora: a resposta traz as sugestões (mesmo cliente / outro cliente), e
  *    nada é vinculado sem a pessoa dizer.
  */
-export function lancar(ctx, corpo = {}) {
+const ORIGENS = ['nova', 'estoque_canal', 'estoque_proprio'];
+
+function linhaDeMovimentacao(corpo, cabecalho = {}) {
+  const fonte = { ...cabecalho, ...corpo };
   const m = {
-    clienteId: corpo.clienteId ? textoObrigatorio(corpo.clienteId, 'clienteId', 80) : null,
-    tipo: umDe(corpo.tipo, TIPOS_MOV, 'tipo'),
-    produtorId: uuidValido(corpo.produtorId, 'produtorId'),
-    safra: textoObrigatorio(corpo.safra, 'safra', 10),
-    cultivar: textoObrigatorio(corpo.cultivar, 'cultivar', 60).toUpperCase(),
-    sacas: areaValida(corpo.sacas, 'sacas'),
-    precoSc: numeroOuNulo(corpo.precoSc, 'precoSc'),
-    vencimento: dataOuNula(corpo.vencimento, 'vencimento'),
-    data: dataOuNula(corpo.data, 'data'),
-    observacao: corpo.observacao ? textoObrigatorio(corpo.observacao, 'observacao', 500) : null,
-    negocioId: corpo.negocioId ? uuidValido(corpo.negocioId, 'negocioId') : null,
+    clienteId: fonte.clienteId ? textoObrigatorio(fonte.clienteId, 'clienteId', 80) : null,
+    tipo: umDe(fonte.tipo, TIPOS_MOV, 'tipo'),
+    produtorId: uuidValido(fonte.produtorId, 'produtorId'),
+    safra: textoObrigatorio(fonte.safra, 'safra', 10),
+    cultivar: textoObrigatorio(fonte.cultivar, 'cultivar', 60).toUpperCase(),
+    sacas: areaValida(fonte.sacas, 'sacas'),
+    precoSc: numeroOuNulo(fonte.precoSc, 'precoSc'),
+    vencimento: dataOuNula(fonte.vencimento, 'vencimento'),
+    data: dataOuNula(fonte.data, 'data'),
+    observacao: fonte.observacao ? textoObrigatorio(fonte.observacao, 'observacao', 500) : null,
+    negocioId: fonte.negocioId ? uuidValido(fonte.negocioId, 'negocioId') : null,
+    origemVolume: umDe(fonte.origemVolume, ORIGENS, 'origemVolume', 'nova'),
+    vendedorRevendaId: fonte.vendedorRevendaId ? uuidValido(fonte.vendedorRevendaId, 'vendedorRevendaId') : null,
+    lancamentoId: fonte.lancamentoId ?? null,
+    canalBruto: fonte.canalId,
+    confirmarDuplicada: !!fonte.confirmarDuplicada,
   };
   if (m.sacas === null) throw new ErroDeUso('sacas é obrigatório', 'sacas');
   // RNC é bonificação: o tipo próprio deixaria de somar no bonificado.
-  m.motivoBonif = corpo.rnc ? 'RNC' : (corpo.motivoBonif ? textoObrigatorio(corpo.motivoBonif, 'motivoBonif', 40) : null);
+  m.motivoBonif = fonte.rnc ? 'RNC' : (fonte.motivoBonif ? textoObrigatorio(fonte.motivoBonif, 'motivoBonif', 40) : null);
   if (m.motivoBonif && m.tipo !== 'bonificacao') {
     throw new ErroDeUso('motivo de bonificação só vale para bonificação (RNC é bonificação)', 'motivoBonif');
   }
   if (m.tipo === 'sellout' && m.negocioId) {
     throw new ErroDeUso('sell-out é estoque do canal já vendido: não fecha negócio', 'negocioId');
   }
+  return m;
+}
 
+// Vendedores da franquia numa venda conjunta. A soma não passa de 100%; sem
+// ninguém marcado a venda é do titular, e estar na carteira do promotor não
+// transfere a venda.
+function vendedoresValidos(lista) {
+  if (!lista || !lista.length) return [];
+  if (!Array.isArray(lista)) throw new ErroDeUso('vendedores deve ser uma lista', 'vendedores');
+  const vs = lista.map((v, i) => {
+    const pct = Number(v.participacao);
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) throw new ErroDeUso(`participação do vendedor ${i + 1} deve ser de 0 a 100`, 'vendedores');
+    return { usuarioId: uuidValido(v.usuarioId, 'vendedores'), participacao: pct };
+  });
+  const soma = vs.reduce((t, v) => t + v.participacao, 0);
+  if (soma > 100.001) throw new ErroDeUso('a participação dos vendedores passa de 100%', 'vendedores');
+  if (new Set(vs.map((v) => v.usuarioId)).size !== vs.length) throw new ErroDeUso('vendedor repetido', 'vendedores');
+  return vs;
+}
+
+// Semelhança de nomes por trigramas, sem acento: 0 a 1. Serve para dar
+// confiança à sugestão de "venda em outro nome".
+export function semelhanca(a, b) {
+  const norm = (t) => ` ${String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  const tri = (t) => { const s = new Set(); for (let i = 0; i < t.length - 2; i++) s.add(t.slice(i, i + 3)); return s; };
+  const x = tri(norm(a)), y = tri(norm(b));
+  if (!x.size || !y.size) return 0;
+  let comum = 0; for (const t of x) if (y.has(t)) comum++;
+  return Math.round((comum / (x.size + y.size - comum)) * 100) / 100;
+}
+
+async function lancarNoContexto(cx, m, vendedores = []) {
+  if (m.clienteId) {
+    const ja = await repo.porClienteId(cx, m.clienteId);
+    if (ja) return { movimentacao: formatarMov(ja), repetida: true, sugestoes: [] };
+  }
+  if (!(await repo.produtorNaCarteira(cx, m.produtorId))) {
+    throw new ErroDeUso('produtor não está na carteira desta empresa', 'produtorId');
+  }
+  m.canalId = await validarCanal(cx, m.canalBruto);
+  if (m.origemVolume === 'estoque_canal' && !m.canalId) {
+    throw new ErroDeUso('diga de qual canal sai o estoque', 'canalId');
+  }
+
+  let n = null;
+  if (m.negocioId) {
+    n = await repo.negocio(cx, m.negocioId);
+    if (!n) throw new NaoEncontrado('negócio');
+    if (n.produtor_id !== m.produtorId) throw new ErroDeUso('o negócio é de outro cliente', 'negocioId');
+    if (n.safra !== m.safra) throw new ErroDeUso('o negócio é de outra safra', 'negocioId');
+  }
+
+  if (!m.confirmarDuplicada) {
+    const iguais = (await repo.duplicadas(cx, m)).filter((i) => !m.lancamentoId || i.lancamento_id !== m.lancamentoId);
+    if (iguais.length) {
+      const e = new ErroDeUso(`já existe lançamento igual (${iguais.map((i) => i.codigo).join(', ')}): confirme para lançar de novo`, 'confirmarDuplicada');
+      e.status = 409;
+      throw e;
+    }
+  }
+
+  m.codigo = `MOV-${String(await repo.proximoNumero(cx, 'MOV')).padStart(4, '0')}`;
+  const id = await repo.lancar(cx, m);
+  if (!id) return { movimentacao: formatarMov(await repo.porClienteId(cx, m.clienteId)), repetida: true, sugestoes: [] };
+  for (const v of vendedores) await repo.gravarVendedor(cx, id, v);
+  const mov = await repo.movimentacao(cx, id);
+
+  if (n) {
+    await repo.registrarHistorico(cx, n.id, {
+      campo: 'venda', para: `${mov.codigo} · ${Number(mov.sacas)} sc ${mov.cultivar}`, origem: 'lancamento',
+    });
+    await fecharPelaVenda(cx, n, 'lancamento');
+    const depois = await repo.negocio(cx, n.id);
+    const falta = Number(depois.volume ?? 0) - Number(depois.vinculado_sc);
+    return {
+      movimentacao: formatarMov(mov), repetida: false, sugestoes: [],
+      negocio: formatarNegocio(depois),
+      // A pergunta do CRM: o restante continua aberto? Responde-se em /manter-saldo.
+      saldoEmAberto: falta > 0 ? falta : 0,
+    };
+  }
+
+  const sugestoes = [];
+  if (VOLUME_DO_NEGOCIO.includes(m.tipo)) {
+    for (const c of await repo.negociosCompativeis(cx, m.produtorId, m.safra, m.cultivar)) {
+      if ((c.nao_relacionar ?? []).includes(mov.id)) continue;
+      sugestoes.push({ tipo: 'mesmo_cliente', acao: 'vincular_e_fechar', negocio: formatarNegocio(c) });
+    }
+    if (mov.canal_id) {
+      const tol = Number(await repo.regra(cx, m.safra, 'cruzamento_tolerancia')) || 0.1;
+      for (const c of await repo.negociosDeOutroCliente(cx, mov, tol)) {
+        const confianca = semelhanca(mov.produtor, c.produtor);
+        // Na venda direta, canal + volume casa com meio mundo: o nome parecido é obrigatório.
+        if (c.canal_generico && confianca < 0.4) continue;
+        sugestoes.push({ tipo: 'outro_cliente', acao: 'corrigir_cliente_e_fechar', confianca: confianca >= 0.4 ? 'alta' : 'media', semelhancaNome: confianca, negocio: formatarNegocio(c) });
+      }
+    }
+  }
+  return { movimentacao: formatarMov(mov), repetida: false, sugestoes };
+}
+
+/**
+ * Lança venda, GD, bonificação ou sell-out.
+ *
+ *  - `clienteId` repetido devolve o lançamento que já existe (`repetida`).
+ *  - Igual a outro (cliente, híbrido, sacas, tipo, até 3 dias) é recusado com
+ *    409 até vir `confirmarDuplicada` — o "clique em Lançar de novo".
+ *  - Dentro de um negócio: o negócio fecha sozinho.
+ *  - Fora: a resposta traz as sugestões (mesmo cliente / outro cliente), e
+ *    nada é vinculado sem a pessoa dizer.
+ */
+export function lancar(ctx, corpo = {}) {
+  const m = linhaDeMovimentacao(corpo);
+  const vendedores = vendedoresValidos(corpo.vendedores);
+  return comContexto(ctx, (cx) => lancarNoContexto(cx, m, vendedores));
+}
+
+/**
+ * O formulário "Lançar venda" inteiro: cabeçalho (cliente, canal, vendedor da
+ * revenda, safra, data, origem do volume, vendedores da franquia) e várias
+ * linhas de produto, numa transação só. Se uma linha falha, nenhuma entra.
+ */
+export function lancarFormulario(ctx, corpo = {}) {
+  const linhas = corpo.linhas;
+  if (!Array.isArray(linhas) || !linhas.length) throw new ErroDeUso('inclua ao menos uma linha de produto', 'linhas');
+  if (linhas.length > 30) throw new ErroDeUso('no máximo 30 linhas por lançamento', 'linhas');
+  const cab = {
+    produtorId: corpo.produtorId, safra: corpo.safra, data: corpo.data, canalId: corpo.canalId,
+    vendedorRevendaId: corpo.vendedorRevendaId, origemVolume: corpo.origemVolume,
+    confirmarDuplicada: corpo.confirmarDuplicada, vencimento: corpo.vencimento,
+  };
+  const vendedores = vendedoresValidos(corpo.vendedores);
+  const base = corpo.clienteId ? textoObrigatorio(corpo.clienteId, 'clienteId', 70) : null;
   return comContexto(ctx, async (cx) => {
-    if (m.clienteId) {
-      const ja = await repo.porClienteId(cx, m.clienteId);
-      if (ja) return { movimentacao: formatarMov(ja), repetida: true, sugestoes: [] };
-    }
-    if (!(await repo.produtorNaCarteira(cx, m.produtorId))) {
-      throw new ErroDeUso('produtor não está na carteira desta empresa', 'produtorId');
-    }
-    m.canalId = await validarCanal(cx, corpo.canalId);
-
-    let n = null;
-    if (m.negocioId) {
-      n = await repo.negocio(cx, m.negocioId);
-      if (!n) throw new NaoEncontrado('negócio');
-      if (n.produtor_id !== m.produtorId) throw new ErroDeUso('o negócio é de outro cliente', 'negocioId');
-      if (n.safra !== m.safra) throw new ErroDeUso('o negócio é de outra safra', 'negocioId');
-    }
-
-    if (!corpo.confirmarDuplicada) {
-      const iguais = await repo.duplicadas(cx, m);
-      if (iguais.length) {
-        const e = new ErroDeUso(`já existe lançamento igual (${iguais.map((i) => i.codigo).join(', ')}): confirme para lançar de novo`, 'confirmarDuplicada');
-        e.status = 409;
-        throw e;
+    const { rows } = await cx.query('select gen_random_uuid() as id');
+    const lancamentoId = rows[0].id;
+    const saida = [];
+    for (const [i, l] of linhas.entries()) {
+      let m;
+      try { m = linhaDeMovimentacao(l, { ...cab, lancamentoId, clienteId: base ? `${base}:${i}` : null }); } catch (e) {
+        e.message = `linha ${i + 1}: ${e.message}`; throw e;
       }
+      saida.push(await lancarNoContexto(cx, m, vendedores));
     }
+    const movs = saida.map((s) => s.movimentacao);
+    const valor = movs.reduce((t, mv) => t + (mv.precoSc ?? 0) * mv.sacas, 0);
+    return {
+      lancamentoId: movs[0]?.lancamentoId ?? lancamentoId,
+      linhas: saida,
+      totalSacas: movs.reduce((t, mv) => t + mv.sacas, 0),
+      totalValor: movs.every((mv) => mv.precoSc === null) ? null : Math.round(valor * 100) / 100,
+      semPreco: movs.filter((mv) => mv.precoSc === null).length,
+    };
+  });
+}
 
-    m.codigo = `MOV-${String(await repo.proximoNumero(cx, 'MOV')).padStart(4, '0')}`;
-    const id = await repo.lancar(cx, m);
-    if (!id) return { movimentacao: formatarMov(await repo.porClienteId(cx, m.clienteId)), repetida: true, sugestoes: [] };
-    const mov = await repo.movimentacao(cx, id);
+/* ---------------------------------------------------- pedido manual (celular) */
 
-    if (n) {
-      await repo.registrarHistorico(cx, n.id, {
-        campo: 'venda', para: `${mov.codigo} · ${Number(mov.sacas)} sc ${mov.cultivar}`, origem: 'lancamento',
-      });
-      await fecharPelaVenda(cx, n, 'lancamento');
-      const depois = await repo.negocio(cx, n.id);
-      const falta = Number(depois.volume ?? 0) - Number(depois.vinculado_sc);
-      return {
-        movimentacao: formatarMov(mov), repetida: false, sugestoes: [],
-        negocio: formatarNegocio(depois),
-        // A pergunta do CRM: o restante continua aberto? Responde-se em /manter-saldo.
-        saldoEmAberto: falta > 0 ? falta : 0,
-      };
+const STATUS_PEDIDO = ['inserido', 'aguardando', 'parcial', 'faturado'];
+const formatarPedidoManual = (p) => p && ({
+  id: p.id, codigo: p.codigo, produtorId: p.produtor_id, produtor: p.produtor, negocioId: p.negocio_id,
+  safra: p.safra, cultivar: p.cultivar, sacas: Number(p.sacas), faturadoSc: Number(p.faturado_sc),
+  status: p.status, canalId: p.canal_id, motivo: p.motivo, criadoEm: p.criado_em, atualizadoEm: p.atualizado_em,
+});
+
+export function lancarPedido(ctx, corpo = {}) {
+  const p = {
+    clienteId: corpo.clienteId ? textoObrigatorio(corpo.clienteId, 'clienteId', 80) : null,
+    produtorId: uuidValido(corpo.produtorId, 'produtorId'),
+    safra: textoObrigatorio(corpo.safra, 'safra', 10),
+    cultivar: textoObrigatorio(corpo.cultivar, 'cultivar', 60).toUpperCase(),
+    sacas: areaValida(corpo.sacas, 'sacas'),
+    status: umDe(corpo.status, STATUS_PEDIDO, 'status', 'inserido'),
+    negocioId: corpo.negocioId ? uuidValido(corpo.negocioId, 'negocioId') : null,
+  };
+  if (!p.sacas) throw new ErroDeUso('sacas é obrigatório', 'sacas');
+  return comContexto(ctx, async (cx) => {
+    if (p.clienteId) { const ja = await repo.pedidoManualPorCliente(cx, p.clienteId); if (ja) return { pedido: formatarPedidoManual(ja), repetido: true }; }
+    if (!(await repo.produtorNaCarteira(cx, p.produtorId))) throw new ErroDeUso('produtor não está na carteira desta empresa', 'produtorId');
+    p.canalId = await validarCanal(cx, corpo.canalId);
+    if (p.negocioId) {
+      const n = await repo.negocio(cx, p.negocioId);
+      if (!n || n.produtor_id !== p.produtorId) throw new ErroDeUso('o negócio é de outro cliente', 'negocioId');
     }
+    p.codigo = `PM-${String(await repo.proximoNumero(cx, 'PM')).padStart(4, '0')}`;
+    const novo = await repo.lancarPedidoManual(cx, p);
+    return { pedido: formatarPedidoManual(novo), repetido: false };
+  });
+}
 
-    const sugestoes = [];
-    if (VOLUME_DO_NEGOCIO.includes(m.tipo)) {
-      for (const c of await repo.negociosCompativeis(cx, m.produtorId, m.safra, m.cultivar)) {
-        sugestoes.push({ tipo: 'mesmo_cliente', acao: 'vincular_e_fechar', negocio: formatarNegocio(c) });
-      }
-      if (mov.canal_id) {
-        for (const c of await repo.negociosDeOutroCliente(cx, mov)) {
-          sugestoes.push({ tipo: 'outro_cliente', acao: 'corrigir_cliente_e_fechar', negocio: formatarNegocio(c) });
-        }
-      }
-    }
-    return { movimentacao: formatarMov(mov), repetida: false, sugestoes };
+export function atualizarPedido(ctx, id, corpo = {}) {
+  uuidValido(id, 'id');
+  return comContexto(ctx, async (cx) => {
+    const atual = await repo.pedidoManual(cx, id);
+    if (!atual) throw new NaoEncontrado('pedido');
+    if (atual.status === 'cancelado') throw new ErroDeUso('pedido cancelado não muda');
+    const status = corpo.status === undefined ? atual.status : umDe(corpo.status, [...STATUS_PEDIDO, 'cancelado'], 'status');
+    const motivo = status === 'cancelado' ? textoObrigatorio(corpo.motivo, 'motivo', 300) : atual.motivo;
+    const sacas = corpo.sacas === undefined ? Number(atual.sacas) : areaValida(corpo.sacas, 'sacas');
+    const faturado = corpo.faturadoSc === undefined ? (status === 'faturado' ? sacas : Number(atual.faturado_sc)) : numeroOuNulo(corpo.faturadoSc, 'faturadoSc');
+    if (faturado > sacas) throw new ErroDeUso('faturado maior que o pedido', 'faturadoSc');
+    return formatarPedidoManual(await repo.atualizarPedidoManual(cx, id, { status, motivo, sacas, faturado }));
+  });
+}
+
+export function listarPedidos(ctx, { safra, produtorId } = {}) {
+  if (produtorId) uuidValido(produtorId, 'produtorId');
+  return comContexto(ctx, async (cx) => (await repo.listarPedidosManuais(cx, safra ?? null, produtorId ?? null)).map(formatarPedidoManual));
+}
+
+export function compativeis(ctx, { produtorId, safra, cultivar } = {}) {
+  uuidValido(produtorId, 'produtorId');
+  return comContexto(ctx, async (cx) => (await repo.negociosCompativeis(cx, produtorId, textoObrigatorio(safra, 'safra', 10), String(cultivar ?? ''))).map(formatarNegocio));
+}
+
+export function naoRelacionar(ctx, negocioId, corpo = {}) {
+  uuidValido(negocioId, 'id');
+  const movId = uuidValido(corpo.movimentacaoId, 'movimentacaoId');
+  return comContexto(ctx, async (cx) => {
+    if (!(await repo.negocio(cx, negocioId))) throw new NaoEncontrado('negócio');
+    await repo.naoRelacionar(cx, negocioId, movId);
+    await repo.registrarHistorico(cx, negocioId, { campo: 'nao_relacionar', para: movId, origem: 'manual' });
+    return { ok: true };
   });
 }
 
@@ -517,7 +693,29 @@ export function ajustes(ctx, { safra } = {}) {
         acoes: ['vincular_e_fechar', 'nao_e_a_mesma'],
       });
     }
+    // Os dois casos específicos primeiro: quem cai neles não repete no genérico.
+    const especificos = new Set();
+    for (const r of await repo.ajusteFechadoVendaEmOutroNegocio(cx, s)) {
+      especificos.add(r.negocio_id);
+      add('fechado_venda_em_outro_negocio', `${r.negocio_id}:${r.mov_id}`, {
+        descricao: `${r.negocio_codigo} de ${r.produtor} está fechado sem venda, mas ${r.mov_codigo} (${Number(r.sacas)} sc ${r.cultivar}) está no ${r.outro_codigo}`,
+        negocioId: r.negocio_id, movimentacaoId: r.mov_id,
+        acoes: ['encerrar_duplicado', 'juntar_aqui', 'reabrir'],
+      });
+    }
+    const tol = Number(await repo.regra(cx, s, 'cruzamento_tolerancia')) || 0.1;
+    for (const r of await repo.ajusteFechadoVendaOutroNome(cx, s, tol)) {
+      const sem = semelhanca(r.produtor, r.outro_produtor);
+      if (r.generico && sem < 0.4) continue;
+      especificos.add(r.negocio_id);
+      add('fechado_venda_outro_nome', `${r.negocio_id}:${r.mov_id}`, {
+        descricao: `${r.negocio_codigo} de ${r.produtor} está fechado sem venda, e ${r.mov_codigo} (${Number(r.sacas)} sc ${r.cultivar}) foi lançada em ${r.outro_produtor}${sem >= 0.4 ? ' — nome parecido' : ''}`,
+        negocioId: r.negocio_id, movimentacaoId: r.mov_id, confianca: sem >= 0.4 ? 'alta' : 'media',
+        acoes: ['corrigir_cliente', 'nao_e_esta', 'reabrir'],
+      });
+    }
     for (const r of await repo.ajusteFechadoSemVenda(cx, s)) {
+      if (especificos.has(r.negocio_id)) continue;
       add('fechado_sem_venda', r.negocio_id, {
         descricao: r.teve_venda
           ? `${r.negocio_codigo} de ${r.produtor} está fechado, mas a venda foi cancelada`

@@ -256,3 +256,160 @@ TELAS_CRM.canais = async function telaCanais(main) {
     if (abertos.has(k)) abertos.delete(k); else abertos.add(k); desenhar();
   }));
 };
+
+/* --------------------------------------------- Lançar venda (formulário) */
+
+// O formulário inteiro do CRM: cabeçalho, várias linhas de produto, origem do
+// volume, vendedores da franquia, e "somar a um negócio já aberto?" por linha
+// (com um compatível ele já vem marcado; com vários, a pessoa escolhe).
+async function janelaLancamento(pre = {}) {
+  const [produtores, canais, vendedoresRev, usuarios, catalogo] = await Promise.all([
+    api('/cadastro/produtores'), api('/comercial/parceiros?tipo=canal'), api('/comercial/vendedores'),
+    api('/cadastro/usuarios').catch(() => []), api('/catalogo/produtos').catch(() => []),
+  ]);
+  if (!produtores.length) { alerta('Cadastre um produtor antes.'); return; }
+  const d = $('#janela');
+  d.classList.add('larga');
+  d.replaceChildren(el('h3', null, 'Lançar venda'));
+  const form = el('form', 'lancamento');
+  const campo = (rotulo, entrada) => { const l = el('label', 'campo-l'); l.append(el('span', 'rotulo', rotulo), entrada); return l; };
+  const sel = (opcoes, valor) => { const s = el('select'); opcoes.forEach(([v, r]) => { const o = el('option', null, r); o.value = v; s.append(o); }); if (valor !== undefined) s.value = valor; return s; };
+  const inp = (tipo, valor, dica) => { const i = el('input'); i.type = tipo; if (tipo === 'number') i.step = 'any'; if (valor !== undefined && valor !== null) i.value = valor; if (dica) i.placeholder = dica; return i; };
+
+  const cli = sel(produtores.map((p) => [p.id, p.nome]), pre.produtorId);
+  const canal = sel([['', '—'], ...canais.map((c) => [c.id, c.nome])], pre.canalId ?? '');
+  const vendRev = sel([['', '—'], ...vendedoresRev.map((v) => [v.id, `${v.nome} · ${v.canal}`])]);
+  const data = inp('date', new Date().toISOString().slice(0, 10));
+  const origem = sel([['nova', 'Venda nova Forseed (pedido no CRM)'], ['estoque_canal', 'Estoque do canal (vira sell-out)'], ['estoque_proprio', 'Revenda do estoque próprio']]);
+  const cab = el('div', 'grade-form');
+  cab.append(campo('Cliente', cli), campo('Canal', canal), campo('Vendedor da revenda', vendRev), campo('Data', data), campo('De onde sai o volume', origem));
+  form.append(cab);
+
+  // Vendedores da franquia (venda conjunta). Vazio = do titular.
+  const vendBox = el('div', 'vendedores');
+  vendBox.append(el('span', 'rotulo', 'Vendedores da franquia (vazio = quem lança)'));
+  const vendLinhas = el('div');
+  const addVend = botao('+ vendedor', () => {
+    const l = el('div', 'linha-form');
+    const u = sel(usuarios.map((x) => [x.id, x.nome])); const p = inp('number', 100, '%');
+    const x = botao('×', () => l.remove(), 'botao vazado pequeno');
+    l.append(u, p, x); l.dataset.vend = '1'; vendLinhas.append(l);
+  }, 'botao vazado pequeno');
+  addVend.type = 'button';
+  vendBox.append(vendLinhas, addVend);
+  if (usuarios.length) form.append(vendBox);
+
+  const hibridos = [...new Set(catalogo.map((p) => p.hibrido).filter(Boolean))];
+  const lista = el('datalist'); lista.id = 'hibridos-dl';
+  hibridos.forEach((h) => { const o = el('option'); o.value = h; lista.append(o); });
+  form.append(lista);
+  const linhas = el('div', 'linhas-produto');
+  const total = el('p', 'total-pe');
+  const recalcular = () => {
+    let sacas = 0, valor = 0, semPreco = 0;
+    linhas.querySelectorAll('[data-linha]').forEach((l) => {
+      const s = Number(l.querySelector('[name=sacas]').value || 0), p = l.querySelector('[name=preco]').value;
+      sacas += s; if (p) valor += s * Number(p); else if (s) semPreco++;
+    });
+    total.textContent = `Total: ${num(sacas)} sc${valor ? ` · ${brl(valor)}` : ''}${semPreco ? ` · ${semPreco} linha(s) sem preço` : ''}`;
+  };
+  const addLinha = (v = {}) => {
+    const l = el('div', 'linha-produto'); l.dataset.linha = '1';
+    const tipo = sel([['venda', 'Comercial'], ['gd', 'Venda GD'], ['bonificacao', 'Bonificado'], ['rnc', 'Bonificado · RNC'], ['sellout', 'Sell-out']], v.tipo);
+    tipo.name = 'tipo';
+    const h = inp('text', v.cultivar, 'Híbrido'); h.name = 'cultivar'; h.setAttribute('list', 'hibridos-dl'); h.required = true;
+    const s = inp('number', v.sacas, 'Sacas'); s.name = 'sacas'; s.required = true;
+    const p = inp('number', v.precoSc, 'R$/saco'); p.name = 'preco';
+    const venc = inp('date', v.vencimento); venc.name = 'venc'; venc.title = 'Vencimento';
+    const neg = sel([['', 'Venda nova']]); neg.name = 'negocio';
+    const x = botao('×', () => { l.remove(); recalcular(); }, 'botao vazado pequeno'); x.type = 'button';
+    const procurar = async () => {
+      if (!h.value) return;
+      const c = await api(`/comercial/negocios-compativeis?produtorId=${cli.value}&${qSafra()}&cultivar=${encodeURIComponent(h.value)}`).catch(() => []);
+      neg.replaceChildren(...[['', 'Venda nova'], ...c.map((n) => [n.id, `${n.codigo} · ${n.cultivar ?? 'sem híbrido'} · ${num(n.volume ?? 0)} sc`])].map(([val, r]) => { const o = el('option', null, r); o.value = val; return o; }));
+      neg.value = c.length === 1 ? c[0].id : (v.negocioId ?? '');
+      neg.title = c.length > 1 ? 'Há mais de um negócio aberto: escolha' : '';
+    };
+    h.onchange = procurar; s.oninput = p.oninput = recalcular;
+    l.append(tipo, h, s, p, venc, neg, x);
+    linhas.append(l); procurar(); recalcular();
+    l.procurar = procurar;
+  };
+  cli.onchange = () => linhas.querySelectorAll('[data-linha]').forEach((l) => l.procurar?.());
+  form.append(el('span', 'rotulo', 'Produtos'), linhas);
+  const mais = botao('+ produto', () => addLinha(), 'botao vazado pequeno'); mais.type = 'button';
+  form.append(mais, total);
+  addLinha(pre.linha ?? {});
+
+  const erro = el('p', 'erro');
+  const fim = el('div', 'fim');
+  const cancelar = botao('Cancelar', () => d.close(), 'botao vazado pequeno'); cancelar.type = 'button';
+  const ok = el('button', 'botao pequeno', 'Lançar'); ok.type = 'submit';
+  fim.append(cancelar, ok);
+  form.append(erro, fim);
+  const clienteId = crypto.randomUUID();
+  form.onsubmit = async (ev) => {
+    ev.preventDefault(); ok.disabled = true; erro.textContent = '';
+    const corpo = {
+      safra: safraAtual(), clienteId, produtorId: cli.value, canalId: canal.value || null,
+      vendedorRevendaId: vendRev.value || null, data: data.value || null, origemVolume: origem.value,
+      vendedores: [...vendLinhas.querySelectorAll('[data-vend]')].map((l) => ({ usuarioId: l.querySelector('select').value, participacao: Number(l.querySelector('input').value) })),
+      linhas: [...linhas.querySelectorAll('[data-linha]')].map((l) => {
+        const t = l.querySelector('[name=tipo]').value;
+        return { tipo: t === 'rnc' ? 'bonificacao' : t, rnc: t === 'rnc', cultivar: l.querySelector('[name=cultivar]').value,
+          sacas: Number(l.querySelector('[name=sacas]').value), precoSc: l.querySelector('[name=preco]').value || null,
+          vencimento: l.querySelector('[name=venc]').value || null, negocioId: l.querySelector('[name=negocio]').value || null };
+      }),
+    };
+    let r;
+    try {
+      try { r = await api('/comercial/lancamentos', { metodo: 'POST', corpo }); } catch (e) {
+        if (!/confirme para lançar de novo/.test(e.message) || !confirm(`${e.message}\n\nLançar mesmo assim?`)) throw e;
+        r = await api('/comercial/lancamentos', { metodo: 'POST', corpo: { ...corpo, confirmarDuplicada: true } });
+      }
+    } catch (e) { erro.textContent = e.message; ok.disabled = false; return; }
+    d.close(); d.classList.remove('larga');
+    await desenhar();
+    resultadoLancamento(r);
+  };
+  d.append(form);
+  d.addEventListener('close', () => d.classList.remove('larga'), { once: true });
+  d.showModal();
+}
+
+// Depois do lançamento: o que ficou em aberto, linha por linha.
+function resultadoLancamento(r) {
+  const pend = r.linhas.filter((l) => l.sugestoes?.length || l.saldoEmAberto > 0);
+  if (!pend.length) return;
+  const primeiro = pend[0];
+  if (primeiro.sugestoes?.length) janelaSugestoes(primeiro); else janelaSaldo(primeiro);
+}
+
+/* ----------------------------------------------------- pedidos lançados */
+
+const ROT_PED = { inserido: 'Inserido', aguardando: 'Aguardando aprovação', parcial: 'Parcial', faturado: 'Faturado', cancelado: 'Cancelado' };
+
+TELAS_CRM.pedidosManuais = async function telaPedidosManuais(main) {
+  const lista = await api(`/comercial/pedidos-manuais?${qSafra()}`);
+  const novo = botao('Lançar pedido', () => janelaPedidoManual(), 'botao');
+  main.append(cabecalho('Pedidos lançados', `safra ${safraAtual()} · status por produto; o relatório oficial prevalece quando chega`, [novo]));
+  if (!lista.length) { main.append(vazio('Nenhum pedido lançado nesta safra.')); return; }
+  main.append(tabela(['Código', 'Cliente', 'Produto', 'Sacas', 'Faturado', 'Status', 'Atualizado', ''], lista.map((p) => {
+    const mudar = p.status === 'cancelado' ? '' : botao('Status', () => janela(`${p.codigo} · ${p.produtor}`, [
+      { nome: 'status', rotulo: 'Status', opcoes: Object.entries(ROT_PED), valor: p.status },
+      { nome: 'faturadoSc', rotulo: 'Sacas faturadas (parcial)', tipo: 'number', valor: String(p.faturadoSc), obrigatorio: false },
+      { nome: 'motivo', rotulo: 'Motivo (para cancelar)', obrigatorio: false },
+    ], (v) => api(`/comercial/pedidos-manuais/${p.id}`, { metodo: 'PATCH', corpo: { status: v.status, motivo: v.motivo || undefined, faturadoSc: v.status === 'parcial' && v.faturadoSc !== '' ? Number(v.faturadoSc) : undefined } }), 'Salvar'), 'botao vazado pequeno');
+    return [p.codigo, p.produtor, p.cultivar, num(p.sacas), num(p.faturadoSc), selo(ROT_PED[p.status], p.status === 'faturado' ? 'feito' : p.status === 'cancelado' ? 'ruim' : ''), dia(p.atualizadoEm), mudar];
+  })));
+};
+
+async function janelaPedidoManual(pre = {}) {
+  const produtores = await api('/cadastro/produtores');
+  janela('Lançar pedido', [
+    { nome: 'produtorId', rotulo: 'Cliente', opcoes: produtores.map((p) => [p.id, p.nome]), valor: pre.produtorId },
+    { nome: 'cultivar', rotulo: 'Produto (híbrido)', valor: pre.cultivar },
+    { nome: 'sacas', rotulo: 'Sacas', tipo: 'number', valor: pre.sacas ? String(pre.sacas) : undefined },
+    { nome: 'status', rotulo: 'Status', opcoes: Object.entries(ROT_PED).filter(([k]) => k !== 'cancelado') },
+  ], (v) => api('/comercial/pedidos-manuais', { metodo: 'POST', corpo: { ...v, sacas: Number(v.sacas), safra: safraAtual(), negocioId: pre.negocioId, clienteId: crypto.randomUUID() } }), 'Lançar');
+}

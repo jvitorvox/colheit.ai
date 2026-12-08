@@ -244,7 +244,7 @@ function telaNovaSenha(token, subtitulo = 'Escolha uma senha') {
 // empresa-crm.js, carregados antes deste.
 const GRUPOS = [
   ['', [['painel', 'Painel'], ['central', 'Central do Dia'], ['agenda', 'Agenda e visitas'], ['registro', 'Registro e IA'], ['aprovacoes', 'Aprovações']]],
-  ['Comercial', [['negocios', 'Negócios'], ['gestao', 'Gestão de carteira'], ['ajustes', 'Ajustes de CRM'], ['clientes', 'Clientes'], ['canais', 'Canais e parceiros'], ['funil', 'Funil']]],
+  ['Comercial', [['negocios', 'Negócios'], ['gestao', 'Gestão de carteira'], ['ajustes', 'Ajustes de CRM'], ['pedidosManuais', 'Pedidos lançados'], ['clientes', 'Clientes'], ['canais', 'Canais e parceiros'], ['funil', 'Funil']]],
   ['Operação', [['pedidos', 'Pedidos'], ['carteira', 'Carteira de produtores'], ['catalogo', 'Catálogo']]],
   ['Oficial', [['oficial', 'Pedidos da companhia'], ['credito', 'Crédito'], ['importacao', 'Importação']]],
   ['Financeiro', [['contra', 'Contraprestação'], ['caixa', 'Caixa e despesas']]],

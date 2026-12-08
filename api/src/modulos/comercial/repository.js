@@ -46,7 +46,7 @@ export async function parceiro(cx, id) {
 
 // Colunas derivadas num lugar só: a tela não recalcula probabilidade nem volume.
 const NEGOCIO = `
-  select n.*, e.nome as estagio_nome, e.aberto,
+  select n.*, e.nome as estagio_nome, e.aberto, c.generico as canal_generico,
          coalesce(n.probabilidade, e.probabilidade) as prob_efetiva,
          case when coalesce(n.vol_provavel, 0) > 0 then n.vol_provavel
               else n.vol_potencial end as volume,
@@ -101,15 +101,56 @@ export async function negociosCompativeis(cx, produtorId, safra, cultivar) {
  * volume a 10%, aberto antes do lançamento. Canal genérico (venda direta) não
  * entra — ali canal + volume casa com meio mundo.
  */
-export async function negociosDeOutroCliente(cx, mov) {
-  const { rows } = await cx.query(`${NEGOCIO}
-     where n.produtor_id <> $1 and n.safra = $2 and e.aberto
-       and n.canal_id = $3 and not c.generico
-       and upper(n.cultivar) = upper($4)
-       and abs(coalesce(nullif(n.vol_provavel, 0), n.vol_potencial) - $5) <= $5 * 0.1
-       and n.criado_em <= now()
-     order by n.criado_em`,
-  [mov.produtor_id, mov.safra, mov.canal_id, mov.cultivar, mov.sacas]);
+export async function negociosDeOutroCliente(cx, mov, tolerancia = 0.1) {
+  const { rows } = await cx.query(`select x.* from (${NEGOCIO}) x
+     where x.produtor_id <> $1 and x.safra = $2 and x.aberto
+       and x.canal_id = $3
+       and upper(x.cultivar) = upper($4)
+       and abs(coalesce(nullif(x.vol_provavel, 0), x.vol_potencial) - $5) <= $5 * $6
+       and x.criado_em <= coalesce($7, now())
+       and not ($8::uuid = any(x.nao_relacionar))
+     order by x.criado_em`,
+  [mov.produtor_id, mov.safra, mov.canal_id, mov.cultivar, mov.sacas, tolerancia, mov.criado_em ?? null, mov.id]);
+  return rows;
+}
+
+export async function gravarVendedor(cx, movId, v) {
+  await cx.query(`insert into movimentacao_vendedor (tenant_id, movimentacao_id, usuario_id, participacao)
+                  values (app.tenant_atual(), $1, $2, $3)`, [movId, v.usuarioId, v.participacao]);
+}
+
+export async function naoRelacionar(cx, negocioId, movId) {
+  await cx.query(`update negocio set nao_relacionar = array_append(nao_relacionar, $2)
+                   where id = $1 and not ($2 = any(nao_relacionar))`, [negocioId, movId]);
+}
+
+const PEDIDO_MANUAL = `select pm.*, p.nome as produtor from pedido_manual pm join produtor p on p.id = pm.produtor_id`;
+
+export async function pedidoManualPorCliente(cx, clienteId) {
+  const { rows } = await cx.query(`${PEDIDO_MANUAL} where pm.cliente_id = $1`, [clienteId]);
+  return rows[0] ?? null;
+}
+export async function pedidoManual(cx, id) {
+  const { rows } = await cx.query(`${PEDIDO_MANUAL} where pm.id = $1`, [id]);
+  return rows[0] ?? null;
+}
+export async function lancarPedidoManual(cx, p) {
+  const { rows } = await cx.query(`
+    insert into pedido_manual (tenant_id, codigo, cliente_id, produtor_id, negocio_id, safra, cultivar, sacas, status,
+                               faturado_sc, canal_id, por_usuario)
+    values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7::numeric, $8, case when $8 = 'faturado' then $7::numeric else 0 end, $9, app.usuario_atual())
+    returning id`, [p.codigo, p.clienteId, p.produtorId, p.negocioId, p.safra, p.cultivar, p.sacas, p.status, p.canalId]);
+  return pedidoManual(cx, rows[0].id);
+}
+export async function atualizarPedidoManual(cx, id, p) {
+  await cx.query(`update pedido_manual set status = $2, motivo = $3, sacas = $4, faturado_sc = $5, atualizado_em = now()
+                   where id = $1`, [id, p.status, p.motivo, p.sacas, p.faturado]);
+  return pedidoManual(cx, id);
+}
+export async function listarPedidosManuais(cx, safra, produtorId) {
+  const { rows } = await cx.query(`${PEDIDO_MANUAL}
+     where ($1::text is null or pm.safra = $1) and ($2::uuid is null or pm.produtor_id = $2)
+     order by pm.criado_em desc`, [safra, produtorId]);
   return rows;
 }
 
@@ -156,7 +197,10 @@ export async function temSaldo(cx, negocioId) {
 /* ----------------------------------------------------------- movimentações */
 
 const MOV = `
-  select m.*, p.nome as produtor, c.nome as canal, n.codigo as negocio_codigo
+  select m.*, p.nome as produtor, c.nome as canal, n.codigo as negocio_codigo,
+         (select json_agg(json_build_object('usuarioId', mv.usuario_id, 'nome', u.nome, 'participacao', mv.participacao))
+            from movimentacao_vendedor mv join usuario u on u.id = mv.usuario_id
+           where mv.movimentacao_id = m.id) as vendedores
     from movimentacao m
     join produtor p on p.id = m.produtor_id
     left join parceiro c on c.id = m.canal_id
@@ -166,14 +210,16 @@ export async function lancar(cx, m) {
   const { rows } = await cx.query(`
     insert into movimentacao (tenant_id, codigo, cliente_id, tipo, motivo_bonif, produtor_id,
                               negocio_id, safra, cultivar, sacas, canal_id, preco_sc,
-                              vencimento, data, observacao, substitui_id, por_usuario)
+                              vencimento, data, observacao, substitui_id, por_usuario,
+                              origem_volume, vendedor_revenda_id, lancamento_id)
     values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-            coalesce($13::date, current_date), $14, $15, app.usuario_atual())
+            coalesce($13::date, current_date), $14, $15, app.usuario_atual(),
+            coalesce($16, 'nova'), $17, $18)
     on conflict (tenant_id, cliente_id) do nothing
     returning id`,
   [m.codigo, m.clienteId, m.tipo, m.motivoBonif, m.produtorId, m.negocioId, m.safra,
     m.cultivar, m.sacas, m.canalId, m.precoSc, m.vencimento, m.data, m.observacao,
-    m.substituiId ?? null]);
+    m.substituiId ?? null, m.origemVolume ?? null, m.vendedorRevendaId ?? null, m.lancamentoId ?? null]);
   return rows[0]?.id ?? null;
 }
 
@@ -405,5 +451,43 @@ export async function posicaoProdutos(cx, safra) {
            (select json_agg(json_build_object('id', p.id, 'nome', p.nome, 'tsi', p.tsi, 'embalagem', p.embalagem, 'codigoSap', p.codigo_sap))
               from produto p where upper(p.hibrido) = c.cultivar) as produtos
       from app.carteira_comercial($1) c group by c.cultivar order by sum(c.total) desc`, [safra]);
+  return rows;
+}
+
+/** Fechado sem venda própria, e a venda do cliente está em outro negócio. */
+export async function ajusteFechadoVendaEmOutroNegocio(cx, safra) {
+  const { rows } = await cx.query(`
+    select n.id as negocio_id, n.codigo as negocio_codigo, p.nome as produtor,
+           m.id as mov_id, m.codigo as mov_codigo, m.sacas, m.cultivar, o.codigo as outro_codigo
+      from negocio n
+      join produtor p on p.id = n.produtor_id
+      join movimentacao m on m.produtor_id = n.produtor_id and m.safra = n.safra and m.cancelada_em is null
+                         and m.tipo in ('venda', 'gd', 'bonificacao')
+                         and (n.cultivar is null or upper(m.cultivar) = upper(n.cultivar))
+      join negocio o on o.id = m.negocio_id and o.id <> n.id
+     where n.safra = $1 and n.estagio = 'fechado'
+       and not (m.id = any(n.nao_relacionar))
+       and not exists (select 1 from movimentacao x where x.negocio_id = n.id and x.cancelada_em is null)`, [safra]);
+  return rows;
+}
+
+/** Fechado sem venda, e há venda sem negócio em outro nome: mesmo canal, híbrido e volume. */
+export async function ajusteFechadoVendaOutroNome(cx, safra, tolerancia) {
+  const { rows } = await cx.query(`
+    select n.id as negocio_id, n.codigo as negocio_codigo, p.nome as produtor, c.generico,
+           m.id as mov_id, m.codigo as mov_codigo, m.sacas, m.cultivar, q.nome as outro_produtor
+      from (${NEGOCIO}) n
+      join produtor p on p.id = n.produtor_id
+      join movimentacao m on m.safra = n.safra and m.produtor_id <> n.produtor_id and m.negocio_id is null
+                         and m.cancelada_em is null and m.canal_id = n.canal_id
+                         and m.tipo in ('venda', 'gd', 'bonificacao')
+                         and upper(m.cultivar) = upper(n.cultivar)
+                         and abs(n.volume - m.sacas) <= m.sacas * $2
+                         and m.criado_em >= n.criado_em
+      join produtor q on q.id = m.produtor_id
+      left join parceiro c on c.id = n.canal_id
+     where n.safra = $1 and n.estagio = 'fechado'
+       and not (m.id = any(n.nao_relacionar))
+       and not exists (select 1 from movimentacao x where x.negocio_id = n.id and x.cancelada_em is null)`, [safra, tolerancia]);
   return rows;
 }

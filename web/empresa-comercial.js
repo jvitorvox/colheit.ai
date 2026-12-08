@@ -131,7 +131,8 @@ const janelaCanal = () => janela('Novo canal', [
  * Lançar venda. Com negócio escolhido, o negócio fecha sozinho. Sem negócio, a
  * API devolve as sugestões — e a tela pergunta, em vez de vincular por conta.
  */
-async function janelaVenda() {
+async function janelaVenda(pre) {
+  if (typeof janelaLancamento === 'function') return janelaLancamento(pre);
   const { produtores, canais } = await opcoesComerciais();
   if (!produtores.length) { alerta('Cadastre um produtor antes.'); return; }
   const abertos = (await api(`/comercial/negocios?safra=${encodeURIComponent(safraAtual())}&aberto=true`)).linhas;
@@ -288,6 +289,8 @@ const ROTULO_ACAO = {
   registrar_venda: 'Registrar venda', reabrir: 'Reabrir', marcar_perdido: 'Marcar como perdido',
   manter_saldo: 'Manter saldo', encerrar_restante: 'Encerrar o restante',
   cancelar_uma: 'Cancelar a segunda', nao_e_duplicada: 'Não é duplicada',
+  encerrar_duplicado: 'Encerrar este (duplicado)', juntar_aqui: 'Juntar a venda aqui',
+  corrigir_cliente: 'Corrigir cliente e fechar', nao_e_esta: 'Não é esta venda',
 };
 
 async function telaAjustes(main) {
@@ -310,6 +313,14 @@ async function telaAjustes(main) {
     cancelar_uma: (i) => api(`/comercial/movimentacoes/${i.movimentacaoIds[1]}/cancelar`, { metodo: 'POST',
       corpo: { motivo: 'duplicada (Ajustes de CRM)' } }),
     registrar_venda: () => janelaVenda(),
+    encerrar_duplicado: (i) => api(`/comercial/negocios/${i.negocioId}`, { metodo: 'PATCH',
+      corpo: { estagio: 'suspenso', motivo: 'duplicado (Ajustes de CRM)', origem: 'ajuste' } }),
+    juntar_aqui: (i) => api(`/comercial/negocios/${i.negocioId}/vincular`, { metodo: 'POST', corpo: { movimentacaoIds: [i.movimentacaoId] } }),
+    corrigir_cliente: (i) => api(`/comercial/negocios/${i.negocioId}/vincular`, { metodo: 'POST', corpo: { movimentacaoIds: [i.movimentacaoId], corrigirCliente: true } }),
+    nao_e_esta: async (i) => {
+      await api(`/comercial/negocios/${i.negocioId}/nao-relacionar`, { metodo: 'POST', corpo: { movimentacaoId: i.movimentacaoId } });
+      await descartar(i, 'não é esta venda');
+    },
   };
 
   main.append(tabela(['O que não fecha', 'Ação'], a.itens.map((i) => {
