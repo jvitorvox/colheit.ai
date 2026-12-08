@@ -78,7 +78,7 @@ function camposDoCorpo(corpo, parcial) {
   return c;
 }
 
-async function criarNoContexto(cx, ctx, c, extra = {}) {
+export async function criarNoContexto(cx, ctx, c, extra = {}) {
   if (c.produtor_id) {
     const { rows } = await cx.query('select 1 from produtor_vinculo where produtor_id = $1', [c.produtor_id]);
     if (!rows.length) throw new ErroDeUso('produtor não está na carteira desta empresa', 'produtorId');
