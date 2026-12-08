@@ -121,6 +121,19 @@ dialog.larga{max-width:860px}
 .matriz-gd td.cel-gd.confirmada{background:#e3f3e6}.matriz-gd td.cel-gd.planejada{background:#e6eefb}
 .matriz-gd td.cel-gd.negociacao{background:#fdeedd}.matriz-gd td.cel-gd.sem{background:#f3f3f1}
 .selo.azul{background:#e6eefb;color:#2a4f8f;border-color:#b9cbeb}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{background:#fff6e5;border:1px solid #f0d49a;border-radius:16px;padding:4px 10px;font-size:13px;cursor:pointer}
+.barras{display:flex;align-items:flex-end;gap:4px;height:140px;padding-top:6px}
+.barra{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;gap:2px}
+.barra span{display:block;width:100%;background:#5b8c51;border-radius:3px 3px 0 0}.barra small{font-size:10px;color:#777}
+.mapa-mes{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.dia-mes{border:1px solid #e3e3df;border-radius:6px;padding:4px;min-height:42px;font-size:12px;display:grid}
+.dia-mes.com-visita{background:#e3f3e6}.dia-mes.hoje{outline:2px solid #2a4f8f}
+.semana{display:grid;grid-template-columns:repeat(7,minmax(120px,1fr));gap:6px;overflow-x:auto}
+.dia-semana{border:1px solid #e3e3df;border-radius:8px;padding:6px;min-height:120px;display:grid;align-content:start;gap:4px}
+.cartao-tarefa{text-align:left;border:1px solid #d9d9d4;background:#fff;border-radius:6px;padding:4px 6px;font-size:12px;cursor:pointer}
+.cartao-tarefa.feita{opacity:.55;text-decoration:line-through}
+.desfechos{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.desfechos .botao.ativa{background:#2f5d2a;color:#fff}
 .aviso{background:#fff6e5;border:1px solid #f0d49a;border-radius:8px;padding:8px 12px;margin:8px 0}
 .grade-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
 .campo-l{display:grid;gap:4px}
@@ -155,6 +168,7 @@ dialog .fim{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 <script src="/empresa-financeiro.js"></script>
 <script src="/empresa-estoque.js"></script>
 <script src="/empresa-gd.js"></script>
+<script src="/empresa-agenda.js"></script>
 <script src="/empresa.js"></script>
 </body>
 </html>
