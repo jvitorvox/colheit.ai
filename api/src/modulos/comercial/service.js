@@ -1,6 +1,8 @@
 import { comContexto } from '../../contexto.js';
 import { ErroDeUso, NaoEncontrado, soGestor } from '../../http/erros.js';
 import * as repo from './repository.js';
+import * as estoque from '../estoque/repository.js';
+import { randomUUID } from 'node:crypto';
 import { textoObrigatorio, umDe, uuidValido, areaValida } from '../cadastro/validar.js';
 
 // O núcleo comercial do CRM de franquia: negócio, livro de movimentações,
@@ -365,6 +367,7 @@ function linhaDeMovimentacao(corpo, cabecalho = {}) {
     lancamentoId: fonte.lancamentoId ?? null,
     canalBruto: fonte.canalId,
     confirmarDuplicada: !!fonte.confirmarDuplicada,
+    naoBaixarEstoque: !!fonte.naoBaixarEstoque,
   };
   if (m.sacas === null) throw new ErroDeUso('sacas é obrigatório', 'sacas');
   // RNC é bonificação: o tipo próprio deixaria de somar no bonificado.
@@ -436,11 +439,45 @@ async function lancarNoContexto(cx, m, vendedores = []) {
     }
   }
 
+  // Venda num canal com estoque registrado do mesmo híbrido sai desse estoque
+  // (sell-out), do mais antigo para o mais novo. Se não cobre tudo, só o
+  // excedente é venda nova — em outra movimentação do mesmo lançamento.
+  let fifo = [];
+  let excedente = null;
+  if (m.canalId && ['venda', 'gd'].includes(m.tipo) && m.origemVolume !== 'estoque_proprio' && !m.naoBaixarEstoque) {
+    fifo = await estoque.entradasComSaldo(cx, m.canalId, m.safra, m.cultivar);
+    const disponivel = fifo.reduce((t, e) => t + e.saldo, 0);
+    if (disponivel > 0) {
+      const coberto = Math.min(disponivel, m.sacas);
+      m.lancamentoId ??= randomUUID();
+      if (coberto < m.sacas) {
+        excedente = { ...m, sacas: Math.round((m.sacas - coberto) * 100) / 100, origemVolume: 'nova', clienteId: m.clienteId ? `${m.clienteId}:excedente` : null };
+      }
+      m.sacas = coberto;
+      m.origemVolume = 'estoque_canal';
+    }
+  }
+
   m.codigo = `MOV-${String(await repo.proximoNumero(cx, 'MOV')).padStart(4, '0')}`;
   const id = await repo.lancar(cx, m);
   if (!id) return { movimentacao: formatarMov(await repo.porClienteId(cx, m.clienteId)), repetida: true, sugestoes: [] };
   for (const v of vendedores) await repo.gravarVendedor(cx, id, v);
+  let resta = m.origemVolume === 'estoque_canal' ? m.sacas : 0;
+  for (const e of fifo) {
+    if (resta <= 0) break;
+    const q = Math.min(e.saldo, resta);
+    await estoque.baixar(cx, e.id, id, q);
+    resta -= q;
+  }
+  let movExcedente = null;
+  if (excedente) {
+    excedente.codigo = `MOV-${String(await repo.proximoNumero(cx, 'MOV')).padStart(4, '0')}`;
+    const idx = await repo.lancar(cx, excedente);
+    for (const v of vendedores) await repo.gravarVendedor(cx, idx, v);
+    movExcedente = formatarMov(await repo.movimentacao(cx, idx));
+  }
   const mov = await repo.movimentacao(cx, id);
+  const estoqueCanal = fifo.length ? { saiuDoEstoque: Number(mov.sacas), vendaNova: excedente ? excedente.sacas : 0, excedente: movExcedente } : undefined;
 
   if (n) {
     await repo.registrarHistorico(cx, n.id, {
@@ -450,7 +487,7 @@ async function lancarNoContexto(cx, m, vendedores = []) {
     const depois = await repo.negocio(cx, n.id);
     const falta = Number(depois.volume ?? 0) - Number(depois.vinculado_sc);
     return {
-      movimentacao: formatarMov(mov), repetida: false, sugestoes: [],
+      movimentacao: formatarMov(mov), repetida: false, sugestoes: [], estoqueCanal,
       negocio: formatarNegocio(depois),
       // A pergunta do CRM: o restante continua aberto? Responde-se em /manter-saldo.
       saldoEmAberto: falta > 0 ? falta : 0,
@@ -473,7 +510,7 @@ async function lancarNoContexto(cx, m, vendedores = []) {
       }
     }
   }
-  return { movimentacao: formatarMov(mov), repetida: false, sugestoes };
+  return { movimentacao: formatarMov(mov), repetida: false, sugestoes, estoqueCanal };
 }
 
 /**

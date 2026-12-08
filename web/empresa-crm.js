@@ -379,7 +379,12 @@ async function janelaLancamento(pre = {}) {
 
 // Depois do lançamento: o que ficou em aberto, linha por linha.
 function resultadoLancamento(r) {
+  const sellout = r.linhas.filter((l) => l.estoqueCanal);
   const pend = r.linhas.filter((l) => l.sugestoes?.length || l.saldoEmAberto > 0);
+  if (sellout.length && !pend.length) {
+    setTimeout(() => alerta(sellout.map((l) => `${l.movimentacao.cultivar}: ${num(l.estoqueCanal.saiuDoEstoque)} sc saíram do estoque do canal (sell-out)`
+      + (l.estoqueCanal.vendaNova ? ` e ${num(l.estoqueCanal.vendaNova)} sc entraram como venda nova` : '')).join('. '), 'Estoque do canal'), 0);
+  }
   if (!pend.length) return;
   const primeiro = pend[0];
   if (primeiro.sugestoes?.length) janelaSugestoes(primeiro); else janelaSaldo(primeiro);
