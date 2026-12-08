@@ -1603,6 +1603,9 @@ const janelaProduto = () => janela('Novo produto', [
     valor: 'semente' },
   { nome: 'cultura', rotulo: 'Cultura', obrigatorio: false, dica: 'milho, soja…' },
   { nome: 'embalagem', rotulo: 'Embalagem', obrigatorio: false, dica: '60.000 sementes' },
+  { nome: 'hibrido', rotulo: 'Híbrido', obrigatorio: false, dica: 'FS695' },
+  { nome: 'tsi', rotulo: 'TSI (tratamento de sementes)', obrigatorio: false },
+  { nome: 'codigoSap', rotulo: 'Código do material (SAP)', obrigatorio: false },
 ], (v) => api('/catalogo/produtos', { metodo: 'POST', corpo: v }), 'Criar');
 
 const janelaPreco = (p) => janela(`Preço — ${p.nome}`, [

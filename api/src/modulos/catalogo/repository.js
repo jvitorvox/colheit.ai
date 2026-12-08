@@ -2,15 +2,16 @@
 
 export async function criarProduto(cx, p) {
   const { rows } = await cx.query(`
-    insert into produto (tenant_id, categoria, nome, cultura, unidade, embalagem)
-    values (app.tenant_atual(), $1, $2, $3, $4, $5)
-    returning id`, [p.categoria, p.nome, p.cultura, p.unidade, p.embalagem]);
+    insert into produto (tenant_id, categoria, nome, cultura, unidade, embalagem, hibrido, tsi, codigo_sap)
+    values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8)
+    returning id`, [p.categoria, p.nome, p.cultura, p.unidade, p.embalagem, p.hibrido, p.tsi, p.codigoSap]);
   return rows[0].id;
 }
 
 export async function listarProdutos(cx, { categoria, safra, incluirInativos } = {}) {
   const { rows } = await cx.query(`
     select p.id, p.categoria, p.nome, p.cultura, p.unidade, p.embalagem, p.ativo,
+           p.hibrido, p.tsi, p.codigo_sap as "codigoSap",
            coalesce(
              (select json_agg(json_build_object(
                        'canal', x.canal, 'safra', x.safra, 'valor', x.valor,

@@ -18,6 +18,7 @@ import { rotasCaderno } from './modulos/caderno/rotas.js';
 import { rotasMidia } from './modulos/midia/rotas.js';
 import { rotasPainel } from './modulos/painel/rotas.js';
 import { rotasComercial } from './modulos/comercial/rotas.js';
+import { rotasClientes } from './modulos/clientes/rotas.js';
 import { ligarSeAutorizado } from './modulos/captura/extrator.js';
 import { ligarSeConfigurado } from './modulos/auth/correio.js';
 import { garantirAdminFixo, redefinirAdminUmaVez } from './admin-fixo.js';
@@ -76,6 +77,7 @@ export function criarApp() {
   api.use('/midia', rotasMidia);
   api.use('/painel', rotasPainel);
   api.use('/comercial', rotasComercial);
+  api.use('/clientes', rotasClientes);
 
   // Moderação de cadastro. Sessão de plataforma, que não tem tenant — e por
   // isso não alcança nenhuma das rotas acima nem as tabelas por trás delas.

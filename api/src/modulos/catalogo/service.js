@@ -13,6 +13,11 @@ export function criarProduto(ctx, corpo = {}) {
     cultura: corpo.cultura ? textoObrigatorio(corpo.cultura, 'cultura', 40) : null,
     unidade: corpo.unidade ? textoObrigatorio(corpo.unidade, 'unidade', 6) : 'sc',
     embalagem: corpo.embalagem ? textoObrigatorio(corpo.embalagem, 'embalagem', 60) : null,
+    // O produto é o híbrido + TSI + embalagem. Híbrido em maiúsculas, como o
+    // livro de movimentações guarda a cultivar.
+    hibrido: corpo.hibrido ? textoObrigatorio(corpo.hibrido, 'hibrido', 40).toUpperCase() : null,
+    tsi: corpo.tsi ? textoObrigatorio(corpo.tsi, 'tsi', 60) : null,
+    codigoSap: corpo.codigoSap ? textoObrigatorio(corpo.codigoSap, 'codigoSap', 30) : null,
   };
   return comContexto(ctx, async (cx) => {
     const id = await repo.criarProduto(cx, p);

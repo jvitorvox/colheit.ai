@@ -16,6 +16,14 @@ export class NaoEncontrado extends Error {
   }
 }
 
+export class Conflito extends Error {
+  constructor(mensagem, atual) {
+    super(mensagem);
+    this.status = 409;
+    this.atual = atual;
+  }
+}
+
 export class Proibido extends Error {
   constructor(mensagem = 'só o gestor faz isso') {
     super(mensagem);
@@ -57,7 +65,7 @@ export function tratarErro(erro, req, res, _next) {
     console.error(`[500] ${req.method} ${req.originalUrl}`, erro);
     return res.status(500).json({ erro: 'erro interno' });
   }
-  res.status(status).json(e.campo ? { erro: e.message, campo: e.campo } : { erro: e.message });
+  res.status(status).json({ erro: e.message, ...(e.campo ? { campo: e.campo } : {}), ...(e.atual ? { atual: e.atual } : {}) });
 }
 
 /** Express 4 não captura rejeição de promessa; este embrulho captura. */

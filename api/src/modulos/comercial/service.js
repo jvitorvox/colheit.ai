@@ -587,3 +587,60 @@ export async function mudarRegra(ctx, safra, chave, corpo = {}) {
     return (await repo.regras(cx, s)).find((r) => r.chave === chave);
   });
 }
+
+/* ------------------------------------------- vendedores de revenda e canais */
+
+export function listarVendedores(ctx, parceiroId) {
+  if (parceiroId) uuidValido(parceiroId, 'parceiroId');
+  return comContexto(ctx, async (cx) => (await repo.vendedores(cx, parceiroId)).map((v) => ({
+    id: v.id, parceiroId: v.parceiro_id, canal: v.canal, nome: v.nome, telefone: v.telefone, ativo: v.ativo })));
+}
+
+export function criarVendedor(ctx, parceiroId, corpo = {}) {
+  const v = {
+    parceiroId: uuidValido(parceiroId, 'parceiroId'),
+    nome: textoObrigatorio(corpo.nome, 'nome', 80),
+    telefone: corpo.telefone ? textoObrigatorio(corpo.telefone, 'telefone', 30) : null,
+  };
+  return comContexto(ctx, async (cx) => {
+    const p = await repo.parceiro(cx, v.parceiroId);
+    if (!p) throw new NaoEncontrado('canal');
+    if (p.tipo !== 'canal') throw new ErroDeUso('vendedor de revenda é de um canal', 'parceiroId');
+    const novo = await repo.criarVendedor(cx, v);
+    return { id: novo.id, parceiroId: novo.parceiro_id, nome: novo.nome, telefone: novo.telefone };
+  });
+}
+
+export function resumoCanais(ctx, f = {}) {
+  const safra = safraValida(f.safra);
+  return comContexto(ctx, async (cx) => {
+    const linhas = await repo.resumoCanais(cx, safra);
+    const canais = new Map();
+    for (const l of linhas) {
+      if (!canais.has(l.canal_id)) canais.set(l.canal_id, { id: l.canal_id, nome: l.canal, generico: l.generico, vendido: 0, bonificado: 0, sellout: 0, clientes: new Map() });
+      const c = canais.get(l.canal_id);
+      if (!l.produtor_id) continue;
+      const v = Number(l.vendido), b = Number(l.bonificado), s = Number(l.sellout);
+      c.vendido += v; c.bonificado += b; c.sellout += s;
+      if (!c.clientes.has(l.produtor_id)) c.clientes.set(l.produtor_id, { id: l.produtor_id, nome: l.produtor, vendido: 0, bonificado: 0, sellout: 0, produtos: [] });
+      const cl = c.clientes.get(l.produtor_id);
+      cl.vendido += v; cl.bonificado += b; cl.sellout += s;
+      cl.produtos.push({ cultivar: l.cultivar, vendido: v, bonificado: b, sellout: s });
+    }
+    const ranking = await repo.rankingVendedores(cx, safra);
+    const semVendedor = await repo.clientesSemVendedor(cx, safra);
+    return {
+      canais: [...canais.values()].map((c) => ({ ...c, clientes: [...c.clientes.values()] })),
+      ranking: ranking.map((r) => ({ id: r.id, nome: r.nome, canal: r.canal, clientes: r.clientes, vendido: Number(r.vendido) })),
+      semVendedor,
+    };
+  });
+}
+
+export function posicaoProdutos(ctx, f = {}) {
+  const safra = safraValida(f.safra);
+  return comContexto(ctx, async (cx) => (await repo.posicaoProdutos(cx, safra)).map((p) => ({
+    cultivar: p.cultivar, vendido: Number(p.vendido), bonificado: Number(p.bonificado), total: Number(p.total),
+    pedido: Number(p.pedido), faturado: Number(p.faturado), semPedido: Number(p.sem_pedido), produtos: p.produtos ?? [],
+  })));
+}

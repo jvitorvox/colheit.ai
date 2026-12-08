@@ -32,3 +32,8 @@ rotasComercial.post('/ajustes/descartar', r((req) => servico.descartarAjuste(req
 
 rotasComercial.get('/regras', r((req) => servico.regras(req.ctx, req.query.safra)));
 rotasComercial.put('/regras/:chave', r((req) => servico.mudarRegra(req.ctx, req.body?.safra, req.params.chave, req.body ?? {})));
+
+rotasComercial.get('/vendedores', r((req) => servico.listarVendedores(req.ctx, req.query.parceiroId)));
+rotasComercial.post('/parceiros/:id/vendedores', criado((req) => servico.criarVendedor(req.ctx, req.params.id, req.body ?? {})));
+rotasComercial.get('/canais', r((req) => servico.resumoCanais(req.ctx, req.query)));
+rotasComercial.get('/produtos', r((req) => servico.posicaoProdutos(req.ctx, req.query)));

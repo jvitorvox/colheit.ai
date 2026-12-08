@@ -332,3 +332,78 @@ export async function regra(cx, safra, chave) {
   const { rows } = await cx.query('select app.regra($1, $2) as v', [safra, chave]);
   return rows[0]?.v ?? null;
 }
+
+/* ------------------------------------------- vendedores de revenda e canais */
+
+export async function vendedores(cx, parceiroId) {
+  const { rows } = await cx.query(`
+    select v.*, p.nome as canal from vendedor_revenda v join parceiro p on p.id = v.parceiro_id
+     where ($1::uuid is null or v.parceiro_id = $1) order by p.nome, v.nome`, [parceiroId ?? null]);
+  return rows;
+}
+
+export async function criarVendedor(cx, v) {
+  const { rows } = await cx.query(`
+    insert into vendedor_revenda (tenant_id, parceiro_id, nome, telefone)
+    values (app.tenant_atual(), $1, $2, $3) returning *`, [v.parceiroId, v.nome, v.telefone]);
+  return rows[0];
+}
+
+// Canal → cliente → produto. Vendido e bonificado do livro; pedido e faturado
+// do pedido do tenant (o oficial entra na etapa 3 e passa a prevalecer).
+export async function resumoCanais(cx, safra) {
+  const { rows } = await cx.query(`
+    with mov as (
+      select m.canal_id, m.produtor_id, upper(m.cultivar) as cultivar,
+             sum(m.sacas) filter (where m.tipo in ('venda', 'gd')) as vendido,
+             sum(m.sacas) filter (where m.tipo = 'bonificacao') as bonificado,
+             sum(m.sacas) filter (where m.tipo = 'sellout') as sellout
+        from movimentacao m where m.safra = $1 and m.cancelada_em is null
+       group by 1, 2, 3)
+    select p.id as canal_id, p.nome as canal, p.generico, m.produtor_id, pr.nome as produtor, m.cultivar,
+           coalesce(m.vendido, 0) as vendido, coalesce(m.bonificado, 0) as bonificado, coalesce(m.sellout, 0) as sellout
+      from parceiro p
+      left join mov m on m.canal_id = p.id
+      left join produtor pr on pr.id = m.produtor_id
+     where p.tipo = 'canal' and p.arquivado_em is null
+     order by p.nome, pr.nome, m.cultivar`, [safra]);
+  return rows;
+}
+
+// Vendedor de cada cliente: o da ficha. Ranking pelo que os clientes dele compraram.
+export async function rankingVendedores(cx, safra) {
+  const { rows } = await cx.query(`
+    select v.id, v.nome, p.nome as canal, count(distinct cp.produtor_id)::int as clientes,
+           coalesce(sum(m.sacas) filter (where m.tipo in ('venda', 'gd')), 0) as vendido
+      from vendedor_revenda v
+      join parceiro p on p.id = v.parceiro_id
+      left join cliente_perfil cp on cp.vendedor_revenda_id = v.id
+      left join movimentacao m on m.produtor_id = cp.produtor_id and m.safra = $1 and m.cancelada_em is null
+     where v.ativo
+     group by v.id, v.nome, p.nome
+     order by vendido desc, v.nome`, [safra]);
+  return rows;
+}
+
+export async function clientesSemVendedor(cx, safra) {
+  const { rows } = await cx.query(`
+    select distinct pr.id, pr.nome from movimentacao m
+      join produtor pr on pr.id = m.produtor_id
+      left join cliente_perfil cp on cp.produtor_id = m.produtor_id
+      left join parceiro c on c.id = m.canal_id
+     where m.safra = $1 and m.cancelada_em is null and cp.vendedor_revenda_id is null
+       and c.id is not null and not c.generico
+     order by pr.nome`, [safra]);
+  return rows;
+}
+
+// Posição por produto (híbrido): vendido, bonificado, pedido, faturado.
+export async function posicaoProdutos(cx, safra) {
+  const { rows } = await cx.query(`
+    select c.cultivar, sum(c.vendido) as vendido, sum(c.bonificado) as bonificado, sum(c.total) as total,
+           sum(c.pedido) as pedido, sum(c.faturado) as faturado, sum(c.sem_pedido) as sem_pedido,
+           (select json_agg(json_build_object('id', p.id, 'nome', p.nome, 'tsi', p.tsi, 'embalagem', p.embalagem, 'codigoSap', p.codigo_sap))
+              from produto p where upper(p.hibrido) = c.cultivar) as produtos
+      from app.carteira_comercial($1) c group by c.cultivar order by sum(c.total) desc`, [safra]);
+  return rows;
+}
