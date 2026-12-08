@@ -15,7 +15,7 @@ const secao = (titulo, ...filhos) => { const s = el('section', 'cartao'); s.appe
 
 /* -------------------------------------------------------- regras da safra */
 
-const valorRegra = (v) => (typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : typeof v === 'number' ? num(v) : String(v ?? '—'));
+const valorRegra = (v) => (typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : typeof v === 'number' ? num(v) : v === null || v === undefined ? 'não definido' : String(v));
 
 TELAS_CRM.regras = async function telaRegras(main) {
   const regras = await api(`/comercial/regras?${qSafra()}`);
@@ -24,10 +24,10 @@ TELAS_CRM.regras = async function telaRegras(main) {
     const mudar = ehGestor() ? botao('Mudar', () => janela(`Mudar: ${r.descricao}`, [
       typeof r.padrao === 'boolean'
         ? { nome: 'valor', rotulo: 'Novo valor', opcoes: [['true', 'Sim'], ['false', 'Não']] }
-        : { nome: 'valor', rotulo: 'Novo valor', valor: String(r.valor), tipo: typeof r.padrao === 'number' ? 'number' : 'text' },
+        : { nome: 'valor', rotulo: r.padrao === null ? 'Novo valor (vazio = não definido)' : 'Novo valor', valor: r.valor === null ? '' : String(r.valor), tipo: typeof r.padrao === 'number' || r.padrao === null ? 'number' : 'text', obrigatorio: r.padrao !== null },
       { nome: 'motivo', rotulo: 'Motivo', tipo: 'textarea', obrigatorio: false },
     ], async (v) => {
-      const valor = typeof r.padrao === 'number' ? Number(v.valor) : typeof r.padrao === 'boolean' ? v.valor === 'true' : v.valor;
+      const valor = r.padrao === null ? (v.valor === '' ? null : Number(v.valor)) : typeof r.padrao === 'number' ? Number(v.valor) : typeof r.padrao === 'boolean' ? v.valor === 'true' : v.valor;
       await api(`/comercial/regras/${r.chave}`, { metodo: 'PUT', corpo: { safra: safraAtual(), valor, motivo: v.motivo } });
     }), 'botao vazado pequeno') : '';
     return [r.descricao, valorRegra(r.valor), valorRegra(r.padrao), r.historico ? `${r.historico.length} · última ${dia(r.historico[0].em)}` : '—', mudar];

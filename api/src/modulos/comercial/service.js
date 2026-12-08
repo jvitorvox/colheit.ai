@@ -799,7 +799,10 @@ export async function mudarRegra(ctx, safra, chave, corpo = {}) {
     const padrao = await repo.existeRegra(cx, chave);
     if (!padrao) throw new NaoEncontrado('regra');
     const valor = corpo.valor;
-    if (valor === undefined || valor === null || typeof valor !== typeof padrao.valor) {
+    // Padrão vazio (meta ainda não definida, por exemplo) aceita número ou vazio.
+    if (padrao.valor === null) {
+      if (valor !== null && (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0)) throw new ErroDeUso('valor deve ser um número ou vazio', 'valor');
+    } else if (valor === undefined || valor === null || typeof valor !== typeof padrao.valor) {
       throw new ErroDeUso(`valor deve ser ${typeof padrao.valor === 'number' ? 'um número' : typeof padrao.valor === 'boolean' ? 'sim ou não' : 'texto'}`, 'valor');
     }
     await repo.gravarRegra(cx, { safra: s, chave, valor, motivo: corpo.motivo ? String(corpo.motivo).slice(0, 300) : null });
