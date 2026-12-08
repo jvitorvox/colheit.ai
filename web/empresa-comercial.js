@@ -291,6 +291,7 @@ const ROTULO_ACAO = {
   cancelar_uma: 'Cancelar a segunda', nao_e_duplicada: 'Não é duplicada',
   encerrar_duplicado: 'Encerrar este (duplicado)', juntar_aqui: 'Juntar a venda aqui',
   corrigir_cliente: 'Corrigir cliente e fechar', nao_e_esta: 'Não é esta venda',
+  conciliar: 'Dizer de quem é', lancar_pedido: 'Lançar pedido',
 };
 
 async function telaAjustes(main) {
@@ -317,6 +318,12 @@ async function telaAjustes(main) {
       corpo: { estagio: 'suspenso', motivo: 'duplicado (Ajustes de CRM)', origem: 'ajuste' } }),
     juntar_aqui: (i) => api(`/comercial/negocios/${i.negocioId}/vincular`, { metodo: 'POST', corpo: { movimentacaoIds: [i.movimentacaoId] } }),
     corrigir_cliente: (i) => api(`/comercial/negocios/${i.negocioId}/vincular`, { metodo: 'POST', corpo: { movimentacaoIds: [i.movimentacaoId], corrigirCliente: true } }),
+    conciliar: async (i) => {
+      const produtores = await api('/cadastro/produtores');
+      janela('De quem é este pedido?', [{ nome: 'produtorId', rotulo: 'Cliente', opcoes: produtores.map((p) => [p.id, p.nome]) }],
+        (v) => api(`/oficial/pedidos/${i.pedidoCiaId}/conciliar`, { metodo: 'POST', corpo: v }), 'Conciliar');
+    },
+    lancar_pedido: (i) => janelaPedidoManual({ produtorId: i.produtorId }),
     nao_e_esta: async (i) => {
       await api(`/comercial/negocios/${i.negocioId}/nao-relacionar`, { metodo: 'POST', corpo: { movimentacaoId: i.movimentacaoId } });
       await descartar(i, 'não é esta venda');
@@ -328,7 +335,7 @@ async function telaAjustes(main) {
     i.acoes.forEach((ac) => {
       const b = el('button', 'botao vazado pequeno', ROTULO_ACAO[ac] ?? ac);
       b.onclick = async () => {
-        try { await executar[ac](i); if (ac !== 'registrar_venda') await desenhar(); } catch (e) { alerta(e.message); }
+        try { await executar[ac](i); if (!['registrar_venda', 'conciliar', 'lancar_pedido'].includes(ac)) await desenhar(); } catch (e) { alerta(e.message); }
       };
       caixa.append(b);
     });

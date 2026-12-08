@@ -638,7 +638,7 @@ export function carteira(ctx, { safra, cultivar, situacao } = {}) {
       total: Number(l.total), vendido: Number(l.vendido), bonificado: Number(l.bonificado),
       pedido: Number(l.pedido), faturado: Number(l.faturado),
       semPedido: Number(l.sem_pedido), aFaturar: Number(l.a_faturar),
-      sellout: Number(l.sellout), gdAutomatica: l.gd_automatica,
+      sellout: Number(l.sellout), gdAutomatica: l.gd_automatica, fontePedido: l.fonte_pedido,
     }));
     if (cultivar) linhas = linhas.filter((l) => l.cultivar === String(cultivar).toUpperCase());
     if (sit === 'sem_pedido') linhas = linhas.filter((l) => l.semPedido > 0);
@@ -672,7 +672,7 @@ export function carteira(ctx, { safra, cultivar, situacao } = {}) {
       clientes,
       hibridos,
       nota: 'Total = vendido + bonificado. Sell-out é estoque do canal já vendido e fica fora do total. '
-        + 'Pedido e faturado vêm dos pedidos lançados aqui; o relatório oficial da companhia ainda não entra.',
+        + 'Pedido e faturado: onde há pedido oficial da companhia para o cliente + híbrido, vale o oficial; onde não há, vale o pedido lançado aqui.',
     };
   });
 }
@@ -743,6 +743,27 @@ export function ajustes(ctx, { safra } = {}) {
         descricao: `${r.produtor} tem pedido ${r.pedido} de ${r.cultivar}, e o negócio ${r.negocio_codigo} segue aberto`,
         negocioId: r.negocio_id,
         acoes: ['registrar_venda', 'nao_e_a_mesma'],
+      });
+    }
+    for (const r of await repo.ajusteFaturadoComNegocioAberto(cx, s)) {
+      add('faturado_com_negocio_aberto', `${r.negocio_id}:${r.numero_sap}`, {
+        descricao: `A companhia já faturou ${Number(r.faturado)} sc de ${r.cultivar} para ${r.produtor} (pedido ${r.numero_sap}), e o negócio ${r.negocio_codigo} segue aberto`,
+        negocioId: r.negocio_id,
+        acoes: ['registrar_venda', 'nao_e_a_mesma'],
+      });
+    }
+    for (const r of await repo.ajusteCreditoSemPedido(cx, s)) {
+      add('credito_sem_pedido', r.credito_id, {
+        descricao: `${r.produtor} tem crédito ${r.etapa} e nenhum pedido na safra`,
+        produtorId: r.produtor_id,
+        acoes: ['lancar_pedido'],
+      });
+    }
+    for (const r of await repo.ajustePedidoOficialSemCliente(cx, s)) {
+      add('pedido_oficial_sem_cliente', r.id, {
+        descricao: `Pedido oficial ${r.numero_sap} (${Number(r.sacas)} sc${r.comprador ? `, comprador ${r.comprador}` : ''}${r.canal ? `, canal ${r.canal}` : ''}) não tem cliente`,
+        pedidoCiaId: r.id,
+        acoes: ['conciliar'],
       });
     }
     return { safra: s, quantos: itens.length, itens };

@@ -349,6 +349,43 @@ export async function ajustePedidoComNegocioAberto(cx, safra) {
   return rows;
 }
 
+/** Faturado pela companhia e o negócio do cliente + híbrido segue aberto. */
+export async function ajusteFaturadoComNegocioAberto(cx, safra) {
+  const { rows } = await cx.query(`
+    select n.id as negocio_id, n.codigo as negocio_codigo, p.nome as produtor, n.cultivar,
+           sum(i.faturado_sc) as faturado, min(pc.numero_sap) as numero_sap
+      from negocio n
+      join estagio_negocio e on e.codigo = n.estagio and e.aberto
+      join produtor p on p.id = n.produtor_id
+      join pedido_cia pc on pc.produtor_id = n.produtor_id and pc.safra = n.safra
+      join pedido_cia_item i on i.pedido_cia_id = pc.id and upper(coalesce(i.hibrido, i.material)) = upper(n.cultivar)
+     where n.safra = $1 and i.faturado_sc > 0
+     group by n.id, n.codigo, p.nome, n.cultivar`, [safra]);
+  return rows;
+}
+
+/** Crédito aprovado/liberado e nenhum pedido (oficial, da empresa ou lançado) na safra. */
+export async function ajusteCreditoSemPedido(cx, safra) {
+  const { rows } = await cx.query(`
+    select c.id as credito_id, c.produtor_id, p.nome as produtor, c.etapa
+      from credito c join produtor p on p.id = c.produtor_id
+     where c.safra = $1 and c.etapa in ('aprovado', 'liberado')
+       and not exists (select 1 from pedido_cia pc where pc.produtor_id = c.produtor_id and pc.safra = $1)
+       and not exists (select 1 from pedido pe where pe.produtor_id = c.produtor_id and pe.safra = $1 and pe.situacao <> 'cancelado')
+       and not exists (select 1 from pedido_manual pm where pm.produtor_id = c.produtor_id and pm.safra = $1 and pm.status <> 'cancelado')`, [safra]);
+  return rows;
+}
+
+/** Pedido oficial que veio sem cliente reconhecido. */
+export async function ajustePedidoOficialSemCliente(cx, safra) {
+  const { rows } = await cx.query(`
+    select pc.id, pc.numero_sap, pc.comprador, c.nome as canal,
+           (select coalesce(sum(i.sacas), 0) from pedido_cia_item i where i.pedido_cia_id = pc.id) as sacas
+      from pedido_cia pc left join parceiro c on c.id = pc.canal_id
+     where pc.safra = $1 and pc.produtor_id is null and coalesce(pc.status, '') <> 'cancelado'`, [safra]);
+  return rows;
+}
+
 /* ------------------------------------------------------- regras da safra */
 
 export async function regras(cx, safra) {
