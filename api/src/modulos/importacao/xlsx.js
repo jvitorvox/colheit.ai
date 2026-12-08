@@ -187,3 +187,110 @@ export function lerCsv(texto) {
   if (campo !== '' || linha.length) { linha.push(campo); linhas.push(linha); }
   return linhas.map((l) => l.map((v) => (v === '' ? null : v)));
 }
+
+/* ------------------------------------------------ escrever num modelo pronto */
+
+export const indiceParaColuna = (i) => { let s = ''; i += 1; while (i > 0) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+/** Linhas da aba com o número real da linha (o r="N"), para escrever de volta no lugar certo. */
+export function linhasNumeradas(entradas, nomeAba) {
+  const compart = textosCompartilhados(conteudo(entradas.get('xl/sharedStrings.xml'))?.toString('utf8'));
+  const caminho = caminhoDaAba(entradas, nomeAba);
+  const xml = conteudo(entradas.get(caminho))?.toString('utf8');
+  if (!xml) throw new Error('aba sem conteúdo');
+  const linhas = [];
+  for (const row of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    const numero = Number(row[1].match(/\br="(\d+)"/)?.[1]);
+    const celulas = {};
+    for (const c of (row[2] ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const ref = c[1].match(/r="([A-Z]+)\d+"/)?.[1];
+      if (!ref) continue;
+      const tipo = c[1].match(/t="([^"]*)"/)?.[1];
+      const corpo = c[2] ?? '';
+      const v = corpo.match(/<v>([\s\S]*?)<\/v>/)?.[1];
+      let valor = null;
+      if (tipo === 's') valor = compart[Number(v)] ?? '';
+      else if (tipo === 'inlineStr') valor = desescapar([...corpo.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => m[1]).join(''));
+      else if (tipo === 'str') valor = v === undefined ? null : desescapar(v);
+      else if (v !== undefined && v !== '') valor = Number(v);
+      celulas[ref] = { valor, formula: /<f[\s>]/.test(corpo) };
+    }
+    linhas.push({ numero, celulas });
+  }
+  return { caminho, xml, linhas };
+}
+
+const celulaXml = (ref, valor, estilo) => {
+  const s = estilo ? ` s="${estilo}"` : '';
+  if (typeof valor === 'number') return `<c r="${ref}"${s}><v>${valor}</v></c>`;
+  return `<c r="${ref}"${s} t="inlineStr"><is><t>${escapar(valor)}</t></is></c>`;
+};
+
+/**
+ * Troca células da aba sem mexer no resto: `mudancas` é Map linha → { COL: valor }.
+ * Célula com fórmula nunca é tocada. `novas` são linhas inteiras acrescentadas
+ * no fim ({ COL: valor }), copiando o estilo da última linha existente.
+ */
+export function definirCelulas(xml, mudancas, novas = []) {
+  const ordem = (ref) => colunaParaIndice(ref);
+  let ultimaNumero = 0;
+  let ultimaEstilos = {};
+  let saida = xml.replace(/<row\b([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g, (todo, attrs, fim, corpo) => {
+    const numero = Number(attrs.match(/\br="(\d+)"/)?.[1]);
+    if (numero > ultimaNumero) {
+      ultimaNumero = numero;
+      ultimaEstilos = Object.fromEntries([...(corpo ?? '').matchAll(/<c\b[^>]*r="([A-Z]+)\d+"[^>]*?\bs="(\d+)"/g)].map((m) => [m[1], m[2]]));
+    }
+    const muda = mudancas.get(numero);
+    if (!muda) return todo;
+    const celulas = [...(corpo ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map((m) => ({
+      xml: m[0], col: m[1].match(/r="([A-Z]+)\d+"/)?.[1], estilo: m[1].match(/\bs="(\d+)"/)?.[1], formula: /<f[\s>]/.test(m[2] ?? ''),
+    }));
+    for (const [col, valor] of Object.entries(muda)) {
+      if (valor === null || valor === undefined) continue; // vazio no CRM mantém o modelo
+      const i = celulas.findIndex((c) => c.col === col);
+      if (i >= 0) {
+        if (celulas[i].formula) continue;
+        celulas[i] = { ...celulas[i], xml: celulaXml(`${col}${numero}`, valor, celulas[i].estilo) };
+      } else {
+        celulas.push({ col, xml: celulaXml(`${col}${numero}`, valor, null) });
+      }
+    }
+    celulas.sort((a, b) => ordem(a.col) - ordem(b.col));
+    const a2 = attrs.replace(/\sspans="[^"]*"/, '');
+    return `<row${a2}>${celulas.map((c) => c.xml).join('')}</row>`;
+  });
+  if (novas.length) {
+    const extra = novas.map((l, k) => {
+      const n = ultimaNumero + k + 1;
+      const cs = Object.entries(l).filter(([, v]) => v !== null && v !== undefined && v !== '')
+        .sort((a, b) => ordem(a[0]) - ordem(b[0])).map(([col, v]) => celulaXml(`${col}${n}`, v, ultimaEstilos[col]));
+      return `<row r="${n}">${cs.join('')}</row>`;
+    }).join('');
+    saida = saida.replace('</sheetData>', `${extra}</sheetData>`);
+    const fimFinal = ultimaNumero + novas.length;
+    saida = saida.replace(/<dimension ref="([A-Z]+\d+):([A-Z]+)\d+"\s*\/>/, (_, a, b) => `<dimension ref="${a}:${b}${fimFinal}"/>`);
+  }
+  return { xml: saida, ultimaLinha: ultimaNumero + novas.length };
+}
+
+/** Pede ao Excel para recalcular ao abrir e amplia/atualiza as tabelas dinâmicas que leem a aba. */
+export function recalcularAoAbrir(entradas, trocas, nomeAba, ultimaLinha) {
+  const wbNome = 'xl/workbook.xml';
+  let wb = (trocas.get(wbNome) ?? conteudo(entradas.get(wbNome)))?.toString('utf8') ?? '';
+  if (/<calcPr\b/.test(wb)) wb = wb.replace(/<calcPr\b([^>]*?)\/?>/, (m, a) => `<calcPr${a.replace(/\sfullCalcOnLoad="[^"]*"/, '')} fullCalcOnLoad="1"/>`);
+  else wb = wb.replace('</workbook>', '<calcPr fullCalcOnLoad="1"/></workbook>');
+  trocas.set(wbNome, Buffer.from(wb, 'utf8'));
+  // A cadeia de cálculo antiga pode apontar células que mudaram: sem ela o Excel refaz.
+  for (const nome of entradas.keys()) {
+    if (!/^xl\/pivotCache\/pivotCacheDefinition\d+\.xml$/.test(nome)) continue;
+    let x = conteudo(entradas.get(nome)).toString('utf8');
+    x = x.replace(/<pivotCacheDefinition\b([^>]*?)>/, (m, a) => `<pivotCacheDefinition${a.replace(/\srefreshOnLoad="[^"]*"/, '')} refreshOnLoad="1">`);
+    x = x.replace(/<worksheetSource\b([^>]*?)\/>/, (m, a) => {
+      const sheet = a.match(/sheet="([^"]*)"/)?.[1];
+      if (!sheet || sheet.toLowerCase() !== String(nomeAba).toLowerCase()) return m;
+      return `<worksheetSource${a.replace(/ref="([A-Z]+\d+):([A-Z]+)\d+"/, (_, i, f) => `ref="${i}:${f}${ultimaLinha}"`)}/>`;
+    });
+    trocas.set(nome, Buffer.from(x, 'utf8'));
+  }
+}

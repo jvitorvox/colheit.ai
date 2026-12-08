@@ -348,7 +348,7 @@ export function manterSaldo(ctx, id) {
  */
 const ORIGENS = ['nova', 'estoque_canal', 'estoque_proprio'];
 
-function linhaDeMovimentacao(corpo, cabecalho = {}) {
+export function linhaDeMovimentacao(corpo, cabecalho = {}) {
   const fonte = { ...cabecalho, ...corpo };
   const m = {
     clienteId: fonte.clienteId ? textoObrigatorio(fonte.clienteId, 'clienteId', 80) : null,
@@ -409,7 +409,7 @@ export function semelhanca(a, b) {
   return Math.round((comum / (x.size + y.size - comum)) * 100) / 100;
 }
 
-async function lancarNoContexto(cx, m, vendedores = []) {
+export async function lancarNoContexto(cx, m, vendedores = []) {
   if (m.clienteId) {
     const ja = await repo.porClienteId(cx, m.clienteId);
     if (ja) return { movimentacao: formatarMov(ja), repetida: true, sugestoes: [] };

@@ -116,6 +116,11 @@ svg.matriz .ponto{fill:var(--sol);stroke:var(--papel);stroke-width:2}
 svg.matriz .ponto.bom{fill:var(--marca)}
 dialog form{max-height:70vh;overflow-y:auto}
 dialog.larga{max-width:860px}
+.grade-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin:8px 0}
+.matriz-gd td.cel-gd input{width:80px;border:0;background:transparent;text-align:right}
+.matriz-gd td.cel-gd.confirmada{background:#e3f3e6}.matriz-gd td.cel-gd.planejada{background:#e6eefb}
+.matriz-gd td.cel-gd.negociacao{background:#fdeedd}.matriz-gd td.cel-gd.sem{background:#f3f3f1}
+.selo.azul{background:#e6eefb;color:#2a4f8f;border-color:#b9cbeb}
 .aviso{background:#fff6e5;border:1px solid #f0d49a;border-radius:8px;padding:8px 12px;margin:8px 0}
 .grade-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
 .campo-l{display:grid;gap:4px}
@@ -149,6 +154,7 @@ dialog .fim{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 <script src="/empresa-oficial.js"></script>
 <script src="/empresa-financeiro.js"></script>
 <script src="/empresa-estoque.js"></script>
+<script src="/empresa-gd.js"></script>
 <script src="/empresa.js"></script>
 </body>
 </html>
