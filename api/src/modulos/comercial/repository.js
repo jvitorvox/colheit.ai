@@ -1,0 +1,304 @@
+// SQL do módulo comercial: parceiros, negócios, o livro de movimentações, a
+// Gestão de carteira e os Ajustes de CRM.
+
+/* ------------------------------------------------------------------ apoio */
+
+export async function proximoNumero(cx, serie) {
+  const { rows } = await cx.query('select app.proximo_numero($1) as n', [serie]);
+  return rows[0].n;
+}
+
+export async function produtorNaCarteira(cx, produtorId) {
+  const { rows } = await cx.query(
+    'select 1 from produtor_vinculo where produtor_id = $1 and tenant_id = app.tenant_atual()',
+    [produtorId]);
+  return rows.length > 0;
+}
+
+export async function estagios(cx) {
+  const { rows } = await cx.query('select * from estagio_negocio order by ordem');
+  return rows;
+}
+
+/* -------------------------------------------------------------- parceiros */
+
+export async function criarParceiro(cx, p) {
+  const { rows } = await cx.query(`
+    insert into parceiro (tenant_id, tipo, nome, generico)
+    values (app.tenant_atual(), $1, $2, $3) returning *`, [p.tipo, p.nome, p.generico]);
+  return rows[0];
+}
+
+export async function listarParceiros(cx, tipo) {
+  const { rows } = await cx.query(`
+    select * from parceiro
+     where arquivado_em is null and ($1::text is null or tipo = $1)
+     order by tipo, nome`, [tipo ?? null]);
+  return rows;
+}
+
+export async function parceiro(cx, id) {
+  const { rows } = await cx.query('select * from parceiro where id = $1', [id]);
+  return rows[0] ?? null;
+}
+
+/* --------------------------------------------------------------- negócios */
+
+// Colunas derivadas num lugar só: a tela não recalcula probabilidade nem volume.
+const NEGOCIO = `
+  select n.*, e.nome as estagio_nome, e.aberto,
+         coalesce(n.probabilidade, e.probabilidade) as prob_efetiva,
+         case when coalesce(n.vol_provavel, 0) > 0 then n.vol_provavel
+              else n.vol_potencial end as volume,
+         p.nome as produtor, c.nome as canal,
+         coalesce((select sum(m.sacas) from movimentacao m
+                    where m.negocio_id = n.id and m.cancelada_em is null
+                      and m.tipo in ('venda', 'gd', 'bonificacao')), 0) as vinculado_sc,
+         (n.fechar_ate < current_date and e.aberto) as vencido
+    from negocio n
+    join estagio_negocio e on e.codigo = n.estagio
+    join produtor p on p.id = n.produtor_id
+    left join parceiro c on c.id = n.canal_id`;
+
+export async function abrirNegocio(cx, n) {
+  const { rows } = await cx.query(`
+    insert into negocio (tenant_id, codigo, produtor_id, safra, cultivar, canal_id, estagio,
+                         probabilidade, vol_potencial, vol_provavel, fechar_ate, saldo_de,
+                         responsavel_id)
+    values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, app.usuario_atual())
+    returning id`,
+  [n.codigo, n.produtorId, n.safra, n.cultivar, n.canalId, n.estagio, n.probabilidade,
+    n.volPotencial, n.volProvavel, n.fecharAte, n.saldoDe ?? null]);
+  return rows[0].id;
+}
+
+export async function negocio(cx, id) {
+  const { rows } = await cx.query(`${NEGOCIO} where n.id = $1`, [id]);
+  return rows[0] ?? null;
+}
+
+export async function listarNegocios(cx, { safra, produtorId, aberto } = {}) {
+  const { rows } = await cx.query(`${NEGOCIO}
+     where ($1::text is null or n.safra = $1)
+       and ($2::uuid is null or n.produtor_id = $2)
+       and ($3::boolean is null or e.aberto = $3)
+     order by e.aberto desc, n.fechar_ate nulls last, p.nome`,
+  [safra ?? null, produtorId ?? null, aberto ?? null]);
+  return rows;
+}
+
+/** Abertos do produtor na safra, do mesmo híbrido ou sem híbrido definido. */
+export async function negociosCompativeis(cx, produtorId, safra, cultivar) {
+  const { rows } = await cx.query(`${NEGOCIO}
+     where n.produtor_id = $1 and n.safra = $2 and e.aberto
+       and (n.cultivar is null or upper(n.cultivar) = upper($3))
+     order by n.criado_em`, [produtorId, safra, cultivar]);
+  return rows;
+}
+
+/**
+ * Abertos de OUTRO produtor que batem com a venda: mesmo canal, mesmo híbrido,
+ * volume a 10%, aberto antes do lançamento. Canal genérico (venda direta) não
+ * entra — ali canal + volume casa com meio mundo.
+ */
+export async function negociosDeOutroCliente(cx, mov) {
+  const { rows } = await cx.query(`${NEGOCIO}
+     where n.produtor_id <> $1 and n.safra = $2 and e.aberto
+       and n.canal_id = $3 and not c.generico
+       and upper(n.cultivar) = upper($4)
+       and abs(coalesce(nullif(n.vol_provavel, 0), n.vol_potencial) - $5) <= $5 * 0.1
+       and n.criado_em <= now()
+     order by n.criado_em`,
+  [mov.produtor_id, mov.safra, mov.canal_id, mov.cultivar, mov.sacas]);
+  return rows;
+}
+
+const CAMPOS_NEGOCIO = {
+  estagio: 'estagio', probabilidade: 'probabilidade', volPotencial: 'vol_potencial',
+  volProvavel: 'vol_provavel', fecharAte: 'fechar_ate', motivo: 'motivo',
+  cultivar: 'cultivar', canalId: 'canal_id',
+};
+
+export async function atualizarNegocio(cx, id, mudancas) {
+  const sets = [];
+  const valores = [id];
+  for (const [chave, valor] of Object.entries(mudancas)) {
+    valores.push(valor);
+    sets.push(`${CAMPOS_NEGOCIO[chave]} = $${valores.length}`);
+    if (chave === 'estagio') {
+      sets.push(`fechado_em = case when $${valores.length}::text
+                   in ('fechado', 'perdido', 'suspenso') then now() else null end`);
+    }
+  }
+  if (sets.length) await cx.query(`update negocio set ${sets.join(', ')} where id = $1`, valores);
+}
+
+export const registrarHistorico = (cx, negocioId, { campo, de, para, origem, observacao }) =>
+  cx.query(`
+    insert into negocio_historico (tenant_id, negocio_id, campo, de, para, origem, observacao, por_usuario)
+    values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, app.usuario_atual())`,
+  [negocioId, campo, de == null ? null : String(de), para == null ? null : String(para),
+    origem ?? 'manual', observacao ?? null]);
+
+export async function historico(cx, negocioId) {
+  const { rows } = await cx.query(`
+    select h.campo, h.de, h.para, h.origem, h.observacao, h.em, u.nome as por
+      from negocio_historico h left join usuario u on u.id = h.por_usuario
+     where h.negocio_id = $1 order by h.em, h.id`, [negocioId]);
+  return rows;
+}
+
+export async function temSaldo(cx, negocioId) {
+  const { rows } = await cx.query('select 1 from negocio where saldo_de = $1', [negocioId]);
+  return rows.length > 0;
+}
+
+/* ----------------------------------------------------------- movimentações */
+
+const MOV = `
+  select m.*, p.nome as produtor, c.nome as canal, n.codigo as negocio_codigo
+    from movimentacao m
+    join produtor p on p.id = m.produtor_id
+    left join parceiro c on c.id = m.canal_id
+    left join negocio n on n.id = m.negocio_id`;
+
+export async function lancar(cx, m) {
+  const { rows } = await cx.query(`
+    insert into movimentacao (tenant_id, codigo, cliente_id, tipo, motivo_bonif, produtor_id,
+                              negocio_id, safra, cultivar, sacas, canal_id, preco_sc,
+                              vencimento, data, observacao, substitui_id, por_usuario)
+    values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+            coalesce($13::date, current_date), $14, $15, app.usuario_atual())
+    on conflict (tenant_id, cliente_id) do nothing
+    returning id`,
+  [m.codigo, m.clienteId, m.tipo, m.motivoBonif, m.produtorId, m.negocioId, m.safra,
+    m.cultivar, m.sacas, m.canalId, m.precoSc, m.vencimento, m.data, m.observacao,
+    m.substituiId ?? null]);
+  return rows[0]?.id ?? null;
+}
+
+export async function porClienteId(cx, clienteId) {
+  const { rows } = await cx.query(`${MOV} where m.cliente_id = $1`, [clienteId]);
+  return rows[0] ?? null;
+}
+
+export async function movimentacao(cx, id) {
+  const { rows } = await cx.query(`${MOV} where m.id = $1`, [id]);
+  return rows[0] ?? null;
+}
+
+export async function listarMovimentacoes(cx, { safra, produtorId, negocioId, canceladas } = {}) {
+  const { rows } = await cx.query(`${MOV}
+     where ($1::text is null or m.safra = $1)
+       and ($2::uuid is null or m.produtor_id = $2)
+       and ($3::uuid is null or m.negocio_id = $3)
+       and ($4::boolean or m.cancelada_em is null)
+     order by m.data desc, m.criado_em desc`,
+  [safra ?? null, produtorId ?? null, negocioId ?? null, canceladas ?? false]);
+  return rows;
+}
+
+/** Mesmo produtor, híbrido, sacas e tipo, a até 3 dias. */
+export async function duplicadas(cx, m) {
+  const { rows } = await cx.query(`${MOV}
+     where m.produtor_id = $1 and upper(m.cultivar) = upper($2) and m.sacas = $3
+       and m.tipo = $4 and m.cancelada_em is null
+       and abs(m.data - coalesce($5::date, current_date)) <= 3`,
+  [m.produtorId, m.cultivar, m.sacas, m.tipo, m.data ?? null]);
+  return rows;
+}
+
+export const cancelar = (cx, id, motivo) =>
+  cx.query(`update movimentacao set cancelada_em = now(), motivo_cancelamento = $2
+             where id = $1 and cancelada_em is null`, [id, motivo]);
+
+export const vincular = (cx, id, negocioId) =>
+  cx.query('update movimentacao set negocio_id = $2 where id = $1', [id, negocioId]);
+
+/* ------------------------------------------------------ Gestão de carteira */
+
+export async function carteira(cx, safra) {
+  const { rows } = await cx.query('select * from app.carteira_comercial($1)', [safra]);
+  return rows;
+}
+
+/* ---------------------------------------------------------- Ajustes de CRM */
+
+export async function descartados(cx) {
+  const { rows } = await cx.query('select regra, chave from ajuste_descartado');
+  return new Set(rows.map((r) => `${r.regra}:${r.chave}`));
+}
+
+export const descartar = (cx, regra, chave, motivo) =>
+  cx.query(`
+    insert into ajuste_descartado (tenant_id, regra, chave, motivo, por_usuario)
+    values (app.tenant_atual(), $1, $2, $3, app.usuario_atual())
+    on conflict (tenant_id, regra, chave) do nothing`, [regra, chave, motivo ?? null]);
+
+/** Venda lançada fora de negócio, com negócio aberto compatível do mesmo cliente. */
+export async function ajusteVendaSemNegocio(cx, safra) {
+  const { rows } = await cx.query(`
+    select m.id as mov_id, m.codigo as mov_codigo, m.sacas, m.cultivar, p.nome as produtor,
+           n.id as negocio_id, n.codigo as negocio_codigo
+      from movimentacao m
+      join produtor p on p.id = m.produtor_id
+      join negocio n on n.produtor_id = m.produtor_id and n.safra = m.safra
+                    and (n.cultivar is null or upper(n.cultivar) = upper(m.cultivar))
+      join estagio_negocio e on e.codigo = n.estagio and e.aberto
+     where m.safra = $1 and m.negocio_id is null and m.cancelada_em is null
+       and m.tipo in ('venda', 'gd', 'bonificacao')
+     order by m.data`, [safra]);
+  return rows;
+}
+
+/** Fechado sem venda ativa — inclusive quando a venda foi cancelada depois. */
+export async function ajusteFechadoSemVenda(cx, safra) {
+  const { rows } = await cx.query(`
+    select n.id as negocio_id, n.codigo as negocio_codigo, p.nome as produtor, n.cultivar,
+           exists (select 1 from movimentacao m where m.negocio_id = n.id) as teve_venda
+      from negocio n join produtor p on p.id = n.produtor_id
+     where n.safra = $1 and n.estagio = 'fechado'
+       and not exists (select 1 from movimentacao m
+                        where m.negocio_id = n.id and m.cancelada_em is null)`, [safra]);
+  return rows;
+}
+
+/** Fechado com venda menor que o volume, e sem saldo aberto. */
+export async function ajusteVendaMenor(cx, safra) {
+  const { rows } = await cx.query(`
+    select * from (${NEGOCIO}) x
+     where x.safra = $1 and x.estagio = 'fechado'
+       and x.vinculado_sc > 0 and x.volume > x.vinculado_sc
+       and not exists (select 1 from negocio s where s.saldo_de = x.id)`, [safra]);
+  return rows;
+}
+
+/** Pares de movimentação iguais a até 3 dias. */
+export async function ajusteDuplicadas(cx, safra) {
+  const { rows } = await cx.query(`
+    select a.id as a_id, a.codigo as a_codigo, b.id as b_id, b.codigo as b_codigo,
+           a.sacas, a.cultivar, a.tipo, p.nome as produtor
+      from movimentacao a
+      join movimentacao b on b.produtor_id = a.produtor_id and b.tipo = a.tipo
+                         and upper(b.cultivar) = upper(a.cultivar) and b.sacas = a.sacas
+                         and b.id > a.id and abs(b.data - a.data) <= 3
+                         and b.cancelada_em is null
+      join produtor p on p.id = a.produtor_id
+     where a.safra = $1 and a.cancelada_em is null`, [safra]);
+  return rows;
+}
+
+/** Pedido lançado no híbrido, e o negócio desse híbrido ainda aberto. */
+export async function ajustePedidoComNegocioAberto(cx, safra) {
+  const { rows } = await cx.query(`
+    select distinct n.id as negocio_id, n.codigo as negocio_codigo, p.nome as produtor,
+           n.cultivar, pe.numero as pedido
+      from negocio n
+      join estagio_negocio e on e.codigo = n.estagio and e.aberto
+      join produtor p on p.id = n.produtor_id
+      join pedido pe on pe.produtor_id = n.produtor_id and pe.safra = n.safra
+                    and pe.situacao <> 'cancelado'
+      join pedido_item i on i.pedido_id = pe.id and upper(i.cultivar) = upper(n.cultivar)
+     where n.safra = $1`, [safra]);
+  return rows;
+}

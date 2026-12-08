@@ -244,6 +244,9 @@ const ABAS = [
   ['pedidos', 'Pedidos'],
   ['carteira', 'Carteira'],
   ['funil', 'Funil'],
+  ['negocios', 'Negócios'],
+  ['gestao', 'Gestão de carteira'],
+  ['ajustes', 'Ajustes de CRM'],
   ['catalogo', 'Catálogo'],
   ['visitas', 'Visitas'],
   ['caderno', 'Lavoura'],
@@ -1288,6 +1291,9 @@ async function desenhar() {
     if (estado.aba === 'pedidos') await telaPedidos(main);
     else if (estado.aba === 'carteira') await telaCarteira(main);
     else if (estado.aba === 'funil') await telaFunil(main);
+    else if (estado.aba === 'negocios') await telaNegocios(main);
+    else if (estado.aba === 'gestao') await telaGestaoCarteira(main);
+    else if (estado.aba === 'ajustes') await telaAjustes(main);
     else if (estado.aba === 'catalogo') await telaCatalogo(main);
     else if (estado.aba === 'visitas') await telaVisitas(main);
     else if (estado.aba === 'caderno') await telaCaderno(main);

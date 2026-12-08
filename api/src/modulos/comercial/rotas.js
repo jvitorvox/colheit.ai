@@ -1,0 +1,31 @@
+import { Router } from 'express';
+import { rota } from '../../http/erros.js';
+import { identificar, soEmpresa } from '../../http/identificar.js';
+import * as servico from './service.js';
+
+// Camada comercial inteira: nenhuma tabela daqui tem política de produtor, e a
+// sessão do portal não entra.
+export const rotasComercial = Router();
+rotasComercial.use(identificar, soEmpresa);
+
+const r = (fn) => rota(async (req, res) => res.json(await fn(req)));
+const criado = (fn) => rota(async (req, res) => res.status(201).json(await fn(req)));
+
+rotasComercial.get('/parceiros', r((req) => servico.listarParceiros(req.ctx, req.query)));
+rotasComercial.post('/parceiros', criado((req) => servico.criarParceiro(req.ctx, req.body ?? {})));
+
+rotasComercial.get('/estagios', r((req) => servico.estagios(req.ctx)));
+rotasComercial.get('/negocios', r((req) => servico.listarNegocios(req.ctx, req.query)));
+rotasComercial.post('/negocios', criado((req) => servico.abrirNegocio(req.ctx, req.body ?? {})));
+rotasComercial.get('/negocios/:id', r((req) => servico.buscarNegocio(req.ctx, req.params.id)));
+rotasComercial.patch('/negocios/:id', r((req) => servico.atualizarNegocio(req.ctx, req.params.id, req.body ?? {})));
+rotasComercial.post('/negocios/:id/vincular', r((req) => servico.vincular(req.ctx, req.params.id, req.body ?? {})));
+rotasComercial.post('/negocios/:id/manter-saldo', criado((req) => servico.manterSaldo(req.ctx, req.params.id)));
+
+rotasComercial.get('/movimentacoes', r((req) => servico.listarMovimentacoes(req.ctx, req.query)));
+rotasComercial.post('/movimentacoes', criado((req) => servico.lancar(req.ctx, req.body ?? {})));
+rotasComercial.post('/movimentacoes/:id/cancelar', r((req) => servico.cancelar(req.ctx, req.params.id, req.body ?? {})));
+
+rotasComercial.get('/carteira', r((req) => servico.carteira(req.ctx, req.query)));
+rotasComercial.get('/ajustes', r((req) => servico.ajustes(req.ctx, req.query)));
+rotasComercial.post('/ajustes/descartar', r((req) => servico.descartarAjuste(req.ctx, req.body ?? {})));
