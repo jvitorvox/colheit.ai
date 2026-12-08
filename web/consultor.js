@@ -181,6 +181,34 @@ async function subirFotos(item) {
   return ids;
 }
 
+/* ------------------------------------------------ a sincronização central */
+//
+// Escritas comerciais saem pelo lote da central (/sync/lote): o servidor guarda
+// cada item pelo clienteId e, se der conflito ou recusa, o item fica na fila
+// central para alguém resolver no console — não preso neste aparelho. O lote
+// também conta o que ainda ficou aqui, para o gestor ver trabalho parado.
+
+const SYNC_POR_CAMINHO = { 'POST /comercial/pedidos-manuais': 'pedido_manual', 'POST /agenda/tarefas': 'tarefa', 'POST /registro': 'registro' };
+
+function idDispositivo() {
+  let id = localStorage.getItem('colheitai-dispositivo');
+  if (!id) { id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`; localStorage.setItem('colheitai-dispositivo', id); }
+  return id;
+}
+
+async function entregarNaCentral(item, tipo) {
+  const resto = estado.saida.filter((i) => i.clienteId !== item.clienteId && !i.recusado);
+  const r = await api('/sync/lote', { metodo: 'POST', corpo: {
+    dispositivo: idDispositivo(), descricao: navigator.userAgent.slice(0, 120),
+    pendentes: resto.length, maisAntigoEm: resto.map((i) => i.em).sort()[0] ?? null,
+    itens: [{ tipo, clienteId: item.clienteId, alvoId: item.alvoId, em: item.em, corpo: item.corpo }],
+  } });
+  if (r.parou) { const e = new Error(r.parou.erro); e.status = 503; throw e; }
+  const res = r.resultados[0];
+  if (res && res.status !== 'ok' && res.status !== 'descartado') estado.naCentral = (estado.naCentral ?? 0) + 1;
+  return res;
+}
+
 /**
  * Entrega um item da fila ao servidor, conforme o que ele é.
  *
@@ -195,6 +223,8 @@ function entregar(item) {
   // Item genérico: qualquer escrita da API que aceite clienteId. É o que deixa
   // o pedido, a tarefa e a ficha saírem sem sinal pela mesma fila.
   if (item.tipo === 'api') {
+    const tipo = item.syncTipo ?? SYNC_POR_CAMINHO[`${item.metodo ?? 'POST'} ${item.caminho}`];
+    if (tipo) return entregarNaCentral(item, tipo);
     return api(item.caminho, { metodo: item.metodo ?? 'POST', corpo: item.corpo });
   }
   if (item.tipo === 'colheita') {
@@ -818,6 +848,7 @@ function telaSaida(app) {
   const aviso = avisoDeSinal();
   if (aviso) app.append(aviso);
 
+  if (estado.naCentral) app.append(el('p', 'sub', `${estado.naCentral} item(ns) chegaram com conflito ou recusa e esperam na fila central (console › Sincronização).`));
   if (estado.saida.length === 0) {
     app.append(el('p', 'vazio', 'Tudo enviado.'));
     return;
