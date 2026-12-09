@@ -55,10 +55,25 @@ TELAS_CRM.registro = async function telaRegistro(main) {
     try { await api('/registro', { metodo: 'POST', corpo: { safra: safraAtual(), texto: txt.value } }); desenhar(); } catch (e) { erro.textContent = e.message; enviar.disabled = false; }
   };
   main.append(form);
+  main.append(barraAudioArquivo(est));
+  if (est.assistente) main.append(painelAssistente(est.assistente));
+  const pendentes = registros.filter((r) => r.situacao === 'aguardando_transcricao');
+  if (pendentes.length && est.ligado) {
+    const x = el('div', 'acoes');
+    x.append(botao(`Ler ${pendentes.length} áudio(s) pendente(s) com IA`, async () => {
+      try { const r = await api('/registro/pendentes/ler', { metodo: 'POST' }); if (r.falhas?.length) alerta(`${r.falhas.length} áudio(s) não foram lidos: ${r.falhas[0].erro}`); desenhar(); } catch (e) { alerta(e.message); }
+    }, 'botao vazado'));
+    main.append(x);
+  }
   if (!registros.length) { main.append(vazio('Nenhum registro nesta safra.')); return; }
   for (const r of registros) {
     const s = el('div', 'registro-item');
-    s.append(el('p', 'sub', `${dia(r.criadoEm)} · ${r.por ?? '—'} · ${r.leitor === 'ia' ? 'IA' : 'regras'}`), el('blockquote', null, r.texto));
+    const fonte = r.origem === 'audio' ? ' · áudio' : r.origem === 'arquivo' ? ` · arquivo${r.arquivo ? ` ${r.arquivo}` : ''}` : '';
+    const leitor = r.situacao === 'aguardando_transcricao' ? 'aguardando transcrição' : r.leitor === 'ia' ? 'IA' : r.leitor === 'nenhum' ? '—' : 'regras';
+    s.append(el('p', 'sub', `${dia(r.criadoEm)} · ${r.por ?? '—'}${fonte} · ${leitor}`));
+    if (r.midiaId) s.append(tocadorAudio(r.midiaId));
+    if (r.situacao === 'aguardando_transcricao') s.append(transcreverAMao(r));
+    else if (r.texto) s.append(el('blockquote', null, r.texto));
     if (r.aviso) s.append(el('p', 'aviso', r.aviso));
     for (const p of r.propostas) {
       if (p.status === 'pendente') s.append(cartaoProposta(p, produtores, desenhar));
@@ -67,6 +82,91 @@ TELAS_CRM.registro = async function telaRegistro(main) {
     s.classList.add('cartao'); main.append(s);
   }
 };
+
+function tocadorAudio(midiaId) {
+  const caixa = el('div', 'acoes');
+  caixa.append(botao('▶ Ouvir áudio', async () => {
+    try { const m = await midiaUrl(midiaId); const a = document.createElement('audio'); a.controls = true; a.src = m.url; caixa.replaceChildren(a); a.play().catch(() => {}); } catch (e) { alerta(e.message); }
+  }, 'botao vazado'));
+  return caixa;
+}
+
+function transcreverAMao(r) {
+  const f = el('form', 'registro');
+  const t = el('textarea'); t.rows = 3; t.required = true; t.placeholder = 'Ouça e escreva o que foi dito. O texto é lido como um registro comum.';
+  const erro = el('p', 'erro');
+  const b = el('button', 'botao', 'Transcrever à mão'); b.type = 'submit';
+  f.append(t, erro, b);
+  f.onsubmit = async (ev) => {
+    ev.preventDefault(); b.disabled = true;
+    try { await api(`/registro/${r.id}/transcricao`, { metodo: 'POST', corpo: { texto: t.value } }); desenhar(); } catch (e) { erro.textContent = e.message; b.disabled = false; }
+  };
+  return f;
+}
+
+function barraAudioArquivo(est) {
+  const caixa = el('div', 'acoes');
+  const erro = el('p', 'erro');
+  const mandarAudio = async (blob) => {
+    try { await enviarArquivo(`/registro/audio?${qSafra()}`, blob); desenhar(); } catch (e) { erro.textContent = e.message; }
+  };
+  let gravador = null, pedacos = [];
+  const gravar = botao('🎙 Gravar áudio', async () => {
+    if (gravador) { gravador.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { erro.textContent = 'este navegador não grava áudio; envie um arquivo'; return; }
+    try {
+      const fluxo = await navigator.mediaDevices.getUserMedia({ audio: true });
+      gravador = new MediaRecorder(fluxo); pedacos = [];
+      gravador.ondataavailable = (ev) => pedacos.push(ev.data);
+      gravador.onstop = () => {
+        fluxo.getTracks().forEach((x) => x.stop());
+        const blob = new Blob(pedacos, { type: (gravador.mimeType || 'audio/webm').split(';')[0] });
+        gravador = null; gravar.textContent = '🎙 Gravar áudio';
+        mandarAudio(blob);
+      };
+      gravador.start(); gravar.textContent = '■ Parar e enviar';
+    } catch (e) { erro.textContent = `microfone indisponível: ${e.message}`; }
+  }, 'botao vazado');
+  const subir = botao('Enviar arquivo de áudio', () => escolherArquivo('audio/*', mandarAudio), 'botao vazado');
+  const plaud = botao('Transcrição do Plaud (.txt, .md, .srt)', () => escolherArquivo('.txt,.md,.srt,.vtt,text/plain', async (arq) => {
+    await enviarArquivo(`/registro/arquivo?${qSafra()}&nome=${encodeURIComponent(arq.name)}`, arq); desenhar();
+  }), 'botao vazado');
+  caixa.append(gravar, subir, plaud);
+  const s = el('div');
+  s.append(el('p', 'sub', est.ligado ? 'Áudio é transcrito e lido na hora. Arquivo do Plaud é lido como texto.' : 'Sem IA, o áudio fica guardado aguardando transcrição: ouça e transcreva à mão, ou leia depois que a IA for ligada. Arquivo do Plaud é lido por regras.'), caixa, erro);
+  return secao('Áudio e arquivos', s);
+}
+
+let conversaAssistente = null;
+function painelAssistente(a) {
+  const s = el('div');
+  if (!a.ligado) {
+    s.append(el('p', 'sub', `Desligado: ${a.motivo ?? 'escolha do provedor de IA pendente'}. Quando ligado, responde sobre a carteira e propõe registros, que só valem depois da sua aprovação.`));
+    return secao('Assistente', s);
+  }
+  const conversa = el('div', 'conversa');
+  const f = el('form', 'registro');
+  const t = el('textarea'); t.rows = 2; t.required = true; t.placeholder = 'Pergunte sobre clientes, carteira, tarefas… ou peça "registre que vendi 200 sc ao Pereira".';
+  const erro = el('p', 'erro');
+  const b = el('button', 'botao', 'Perguntar'); b.type = 'submit';
+  f.append(t, erro, b);
+  f.onsubmit = async (ev) => {
+    ev.preventDefault(); b.disabled = true; erro.textContent = '';
+    const pergunta = t.value;
+    conversa.append(el('p', 'fala-pessoa', pergunta));
+    try {
+      const r = await api('/registro/assistente', { metodo: 'POST', corpo: { pergunta, safra: safraAtual(), conversaId: conversaAssistente } });
+      conversaAssistente = r.conversaId;
+      conversa.append(el('p', 'fala-ia', r.resposta));
+      if (r.propostas?.length) conversa.append(el('p', 'aviso', `${r.propostas.length} proposta(s) criada(s): aprove em Aprovações ou abaixo depois de atualizar.`));
+      t.value = '';
+    } catch (e) { erro.textContent = e.message; }
+    b.disabled = false;
+  };
+  const nova = botao('Nova conversa', () => { conversaAssistente = null; conversa.replaceChildren(); }, 'botao vazado');
+  s.append(conversa, f, nova);
+  return secao('Assistente', s);
+}
 
 TELAS_CRM.aprovacoes = async function telaAprovacoes(main) {
   const [a, produtores] = await Promise.all([api(`/registro/aprovacoes?${qSafra()}`), api('/cadastro/produtores')]);

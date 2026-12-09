@@ -8,6 +8,7 @@ import { listarPedidos } from '../oficial/service.js';
 import { listar as listarImportacoes } from '../importacao/service.js';
 import { lerPorRegras, clienteDe, resumir } from './leitor-regras.js';
 import { provedorComercial } from './provedor.js';
+import * as midia from '../midia/service.js';
 
 // Registro e Aprovações.
 //
@@ -55,37 +56,137 @@ const fmtProposta = (p) => ({
   resultado: p.resultado, criadoEm: p.criado_em, decididoEm: p.decidido_em, por: p.por ?? null,
 });
 
+/** Lê o texto e devolve { propostas, leitor, aviso }. */
+async function lerTexto(cx, texto) {
+  const p = provedorComercial();
+  const leitura = await contextoDeLeitura(cx);
+  let propostas, leitor = 'regras', aviso = null;
+  if (p.ligado && p.ler) {
+    try {
+      propostas = daIA(await p.ler(texto, { cultivares: leitura.cultivares }), leitura);
+      leitor = 'ia';
+    } catch (e) {
+      aviso = `IA indisponível (${String(e.message).slice(0, 120)}): lido por regras`;
+    }
+  }
+  propostas ??= lerPorRegras(texto, leitura);
+  if (!propostas.length) aviso ??= 'nada reconhecido: escreva quem, o quê e quanto (ex.: "vendi 300 sc FS695 ao Ademir")';
+  return { propostas, leitor, aviso };
+}
+
+async function gravarPropostas(cx, registroId, safra, propostas, leitor) {
+  const salvas = [];
+  for (const x of propostas) {
+    const { rows } = await cx.query(`
+      insert into proposta (tenant_id, registro_id, safra, tipo, dados, resumo, trecho, confianca, leitor, criado_por)
+      values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8, app.usuario_atual()) returning *`,
+    [registroId, safra, x.tipo, x.dados, x.resumo, x.trecho ?? null, x.confianca ?? null, leitor]);
+    salvas.push(fmtProposta(rows[0]));
+  }
+  return salvas;
+}
+
+const fmtRegistro = (r) => ({ id: r.id, texto: r.texto, leitor: r.leitor, aviso: r.aviso, origem: r.origem, situacao: r.situacao, midiaId: r.midia_id, arquivo: r.arquivo, criadoEm: r.criado_em });
+
+async function registrarNoContexto(cx, { texto, safra, origem = 'texto', midiaId = null, arquivo = null, avisoExtra = null }) {
+  const { propostas, leitor, aviso } = await lerTexto(cx, texto);
+  const av = [avisoExtra, aviso].filter(Boolean).join(' · ') || null;
+  const { rows: [r] } = await cx.query(`
+    insert into registro (tenant_id, safra, texto, leitor, aviso, origem, midia_id, arquivo, criado_por)
+    values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7, app.usuario_atual()) returning *`,
+  [safra, texto, leitor, av, origem, midiaId, arquivo]);
+  return { registro: fmtRegistro(r), propostas: await gravarPropostas(cx, r.id, safra, propostas, leitor) };
+}
+
 /** Lê o texto, grava o registro e as propostas pendentes. */
 export async function registrar(ctx, corpo = {}) {
   const texto = textoObrigatorio(corpo.texto, 'texto', 8000);
   const safra = safraValida(corpo.safra);
+  return comContexto(ctx, (cx) => registrarNoContexto(cx, { texto, safra }));
+}
+
+/**
+ * Nota de voz. Com IA ligada, transcreve e propõe na hora. Sem IA, o áudio
+ * fica guardado aguardando transcrição — nada se perde, e a pessoa pode
+ * transcrever à mão.
+ */
+export async function registrarAudio(ctx, bytes, { mime, safra } = {}) {
+  const s = safraValida(safra);
+  if (!bytes?.length) throw new ErroDeUso('áudio vazio', 'audio');
+  if (!String(mime ?? '').startsWith('audio/')) throw new ErroDeUso('mande um arquivo de áudio', 'mime');
+  let midiaId = null, semArmazem = null;
+  try { midiaId = (await midia.guardarDaSessao(ctx, { mime, bytes })).id; } catch (e) { if (e.status === 400) throw e; semArmazem = 'o áudio não pôde ser guardado'; }
   const p = provedorComercial();
+  let texto = null, falhaIA = null;
+  if (p.ligado && p.transcrever) {
+    try { texto = (await p.transcrever(bytes, mime))?.trim() || null; } catch (e) { falhaIA = String(e.message).slice(0, 120); }
+  }
+  if (texto) return comContexto(ctx, (cx) => registrarNoContexto(cx, { texto, safra: s, origem: 'audio', midiaId, avisoExtra: semArmazem }));
+  if (!midiaId) {
+    const e = new ErroDeUso(`${semArmazem}${falhaIA ? ` e a transcrição falhou (${falhaIA})` : ' e a IA está desligada'}: escreva o registro em texto`);
+    e.status = 503;
+    throw e;
+  }
   return comContexto(ctx, async (cx) => {
-    const leitura = await contextoDeLeitura(cx);
-    let propostas, leitor = 'regras', aviso = null;
-    if (p.ligado) {
-      try {
-        propostas = daIA(await p.ler(texto, { cultivares: leitura.cultivares }), leitura);
-        leitor = 'ia';
-      } catch (e) {
-        aviso = `IA indisponível (${String(e.message).slice(0, 120)}): lido por regras`;
-      }
-    }
-    propostas ??= lerPorRegras(texto, leitura);
-    if (!propostas.length) aviso ??= 'nada reconhecido: escreva quem, o quê e quanto (ex.: "vendi 300 sc FS695 ao Ademir")';
     const { rows: [r] } = await cx.query(`
-      insert into registro (tenant_id, safra, texto, leitor, aviso, criado_por) values (app.tenant_atual(), $1, $2, $3, $4, app.usuario_atual()) returning *`,
-    [safra, texto, leitor, aviso]);
-    const salvas = [];
-    for (const x of propostas) {
-      const { rows } = await cx.query(`
-        insert into proposta (tenant_id, registro_id, safra, tipo, dados, resumo, trecho, confianca, leitor, criado_por)
-        values (app.tenant_atual(), $1, $2, $3, $4, $5, $6, $7, $8, app.usuario_atual()) returning *`,
-      [r.id, safra, x.tipo, x.dados, x.resumo, x.trecho ?? null, x.confianca ?? null, leitor]);
-      salvas.push(fmtProposta(rows[0]));
-    }
-    return { registro: { id: r.id, texto: r.texto, leitor, aviso, criadoEm: r.criado_em }, propostas: salvas };
+      insert into registro (tenant_id, safra, texto, leitor, aviso, origem, midia_id, situacao, criado_por)
+      values (app.tenant_atual(), $1, null, 'nenhum', $2, 'audio', $3, 'aguardando_transcricao', app.usuario_atual()) returning *`,
+    [s, falhaIA ? `transcrição falhou (${falhaIA}): aguardando` : 'IA desligada: áudio guardado, aguardando transcrição', midiaId]);
+    return { registro: fmtRegistro(r), propostas: [] };
   });
+}
+
+/** Transcrição à mão de um áudio pendente: vira texto e é lido como qualquer registro. */
+export function transcreverAMao(ctx, id, corpo = {}) {
+  uuidValido(id, 'id');
+  const texto = textoObrigatorio(corpo.texto, 'texto', 8000);
+  return comContexto(ctx, async (cx) => {
+    const { rows: [r] } = await cx.query('select * from registro where id = $1 for update', [id]);
+    if (!r || (!ehGestor(ctx) && r.criado_por !== ctx.usuario)) throw new NaoEncontrado('registro');
+    if (r.situacao !== 'aguardando_transcricao') throw new Conflito('registro já lido');
+    const { propostas, leitor, aviso } = await lerTexto(cx, texto);
+    const { rows: [n] } = await cx.query(`update registro set texto = $2, leitor = $3, aviso = $4, situacao = 'lido' where id = $1 returning *`, [id, texto, leitor, aviso]);
+    return { registro: fmtRegistro(n), propostas: await gravarPropostas(cx, id, r.safra, propostas, leitor) };
+  });
+}
+
+/** Com a IA ligada, transcreve os áudios que ficaram esperando. */
+export async function lerPendentes(ctx) {
+  const p = provedorComercial();
+  if (!p.ligado || !p.transcrever) throw new Conflito(`IA desligada: ${p.motivo ?? 'sem transcrição'}`);
+  const pend = await comContexto(ctx, async (cx) => (await cx.query(`
+    select id, midia_id from registro where situacao = 'aguardando_transcricao' and ($1::uuid is null or criado_por = $1) order by criado_em limit 50`,
+  [ehGestor(ctx) ? null : ctx.usuario])).rows);
+  const feitos = [], falhas = [];
+  for (const r of pend) {
+    try {
+      const m = await midia.baixar(ctx, r.midia_id);
+      const texto = (await p.transcrever(m.bytes, m.mime))?.trim();
+      if (!texto) throw new Error('transcrição vazia');
+      feitos.push(await transcreverAMao(ctx, r.id, { texto }));
+    } catch (e) { falhas.push({ id: r.id, erro: String(e.message).slice(0, 160) }); }
+  }
+  return { lidos: feitos.length, falhas, pendentes: pend.length };
+}
+
+/**
+ * Arquivo de transcrição (exportado do Plaud ou outro gravador): .txt, .md,
+ * .srt ou .vtt. Tira numeração, marcas de tempo e rótulo de quem fala, e lê.
+ */
+export function limparTranscricao(bruto) {
+  return String(bruto ?? '').replace(/\r/g, '')
+    .split('\n')
+    .filter((l) => !/^\s*\d+\s*$/.test(l) && !/^WEBVTT/.test(l) && !/-->/.test(l))
+    .map((l) => l.replace(/^\s*\[?\d{1,2}:\d{2}(:\d{2})?([.,]\d+)?\]?\s*/, '').replace(/^\s*(Speaker|Falante|Locutor|Orador)\s*\d*\s*:\s*/i, '').replace(/^#+\s*/, '').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function registrarArquivo(ctx, buf, { safra, nome } = {}) {
+  const s = safraValida(safra);
+  const texto = limparTranscricao(Buffer.isBuffer(buf) ? buf.toString('utf8') : buf).slice(0, 8000);
+  if (!texto) throw new ErroDeUso('arquivo sem texto', 'arquivo');
+  return comContexto(ctx, (cx) => registrarNoContexto(cx, { texto, safra: s, origem: 'arquivo', arquivo: nome ? String(nome).slice(0, 120) : null }));
 }
 
 export function listarRegistros(ctx, { safra } = {}) {
@@ -97,7 +198,7 @@ export function listarRegistros(ctx, { safra } = {}) {
     const ids = rows.map((r) => r.id);
     const { rows: ps } = ids.length ? await cx.query('select * from proposta where registro_id = any($1) order by criado_em', [ids]) : { rows: [] };
     return rows.map((r) => ({
-      id: r.id, texto: r.texto, leitor: r.leitor, aviso: r.aviso, criadoEm: r.criado_em, por: r.por,
+      ...fmtRegistro(r), por: r.por,
       propostas: ps.filter((p) => p.registro_id === r.id).map(fmtProposta),
     }));
   });

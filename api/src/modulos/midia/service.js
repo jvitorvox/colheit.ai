@@ -7,7 +7,7 @@ import { armazem } from './armazem.js';
 import { uuidValido } from '../cadastro/validar.js';
 
 const TIPOS = {
-  'audio/ogg': 'audio', 'audio/mpeg': 'audio', 'audio/mp4': 'audio', 'audio/aac': 'audio',
+  'audio/ogg': 'audio', 'audio/mpeg': 'audio', 'audio/mp4': 'audio', 'audio/aac': 'audio', 'audio/webm': 'audio', 'audio/wav': 'audio', 'audio/x-m4a': 'audio',
   'image/jpeg': 'imagem', 'image/png': 'imagem', 'image/webp': 'imagem',
   'application/pdf': 'documento',
 };

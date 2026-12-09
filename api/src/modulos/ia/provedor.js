@@ -62,20 +62,71 @@ function gemini({ chave, modelo = process.env.IA_MODELO || 'gemini-2.5-flash', t
   };
 }
 
-const PROVEDORES = { gemini };
+/** Transcrição literal de áudio (nota de voz, gravação do Plaud). */
+function geminiTranscrever({ chave, modelo = process.env.IA_MODELO || 'gemini-2.5-flash', timeoutMs = 60_000, chamar = fetch }) {
+  return async (bytes, mime) => {
+    const corpo = {
+      contents: [{ role: 'user', parts: [
+        { text: 'Transcreva literalmente este áudio em português do Brasil. Não resuma, não corrija, não invente. Devolva só o texto.' },
+        { inlineData: { mimeType: String(mime).split(';')[0], data: Buffer.from(bytes).toString('base64') } },
+      ] }],
+      generationConfig: { temperature: 0 },
+    };
+    const r = await chamar(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': chave }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r.ok) throw new Error(`provedor respondeu ${r.status}`);
+    const j = await r.json();
+    return (j?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim();
+  };
+}
+
+/**
+ * Uma volta de conversa com ferramentas. Recebe as mensagens no formato
+ * neutro { papel: 'usuario'|'assistente'|'ferramenta', texto?, chamadas?, resultado? }
+ * e devolve { texto } ou { chamadas: [{ nome, args }] }.
+ */
+function geminiConversar({ chave, modelo = process.env.IA_MODELO || 'gemini-2.5-flash', timeoutMs = 30_000, chamar = fetch }) {
+  return async ({ sistema, mensagens, ferramentas }) => {
+    const contents = mensagens.map((m) => {
+      if (m.papel === 'usuario') return { role: 'user', parts: [{ text: m.texto }] };
+      if (m.papel === 'assistente') return { role: 'model', parts: m.chamadas ? m.chamadas.map((c) => ({ functionCall: { name: c.nome, args: c.args } })) : [{ text: m.texto }] };
+      return { role: 'user', parts: m.resultados.map((x) => ({ functionResponse: { name: x.nome, response: { conteudo: x.resultado } } })) };
+    });
+    const corpo = {
+      systemInstruction: { parts: [{ text: sistema }] }, contents,
+      tools: [{ functionDeclarations: ferramentas.map((f) => ({ name: f.nome, description: f.descricao, parameters: f.parametros })) }],
+      generationConfig: { temperature: 0.2 },
+    };
+    const r = await chamar(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': chave }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r.ok) throw new Error(`provedor respondeu ${r.status}`);
+    const partes = (await r.json())?.candidates?.[0]?.content?.parts ?? [];
+    const chamadas = partes.filter((x) => x.functionCall).map((x) => ({ nome: x.functionCall.name, args: x.functionCall.args ?? {} }));
+    return chamadas.length ? { chamadas } : { texto: partes.map((x) => x.text ?? '').join('').trim() };
+  };
+}
+
+const PROVEDORES = {
+  gemini: (o) => ({ ler: gemini(o), transcrever: geminiTranscrever(o), conversar: geminiConversar(o) }),
+};
 
 let injetado = null;
-/** Para teste: troca o provedor (ou null para voltar ao das variáveis). */
-export function usarProvedor(fn) { injetado = fn; }
+/**
+ * Para teste: troca o provedor (ou null para voltar ao das variáveis). Aceita
+ * só a função de leitura, ou { ler, transcrever, conversar }.
+ */
+export function usarProvedor(p) { injetado = typeof p === 'function' ? { ler: p } : p; }
 
-/** { ligado, motivo, nome, ler } — `ler` só existe ligado. */
+/** { ligado, motivo, nome, ler, transcrever, conversar } — as funções só existem ligado. */
 export function provedorComercial(env = process.env) {
-  if (injetado) return { ligado: true, nome: 'teste', ler: injetado };
+  if (injetado) return { ligado: true, nome: 'teste', ...injetado };
   if (env.IA_COMERCIAL !== 'ligado') return { ligado: false, motivo: 'IA do comercial desligada (IA_COMERCIAL)' };
   if (!env.IA_CHAVE) return { ligado: false, motivo: 'falta IA_CHAVE' };
   if (env.IA_PLANO !== 'sem-treino') return { ligado: false, motivo: 'IA_PLANO não declara sem-treino' };
   const nome = env.IA_COMERCIAL_PROVEDOR || 'gemini';
   const fab = PROVEDORES[nome];
   if (!fab) return { ligado: false, motivo: `provedor desconhecido: ${nome}` };
-  return { ligado: true, nome, ler: fab({ chave: env.IA_CHAVE }) };
+  return { ligado: true, nome, ...fab({ chave: env.IA_CHAVE }) };
 }
