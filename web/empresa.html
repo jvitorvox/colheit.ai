@@ -16,13 +16,15 @@
 body.entrando #raiz{display:block}
 
 aside{background:var(--papel);border-right:1px solid var(--linha);padding:18px 14px;
-  display:flex;flex-direction:column;gap:4px}
+  display:flex;flex-direction:column;gap:1px;position:sticky;top:0;height:100vh;overflow-y:auto}
 aside .marca{font-size:1.125rem;font-weight:600;color:var(--marca);
   padding:4px 10px 14px;letter-spacing:-.02em}
-aside button{border:none;background:none;text-align:left;padding:10px 12px;
+aside button{border:none;background:none;text-align:left;padding:7px 12px;
   border-radius:10px;color:var(--tinta-2);font-size:.9375rem}
 aside button:hover{background:var(--papel-2)}
 aside button.ativa{background:var(--marca-suave);color:var(--marca);font-weight:600}
+aside .grupo{font-size:.75rem;color:var(--tinta-3);padding:12px 12px 2px}
+aside .safra-global{margin:0 4px 6px;padding:8px 10px;border:1px solid var(--linha-forte,var(--linha));border-radius:10px;background:var(--papel);color:var(--tinta);font:inherit}
 aside .quem{margin-top:auto;padding:12px 10px 0;border-top:1px solid var(--linha);
   font-size:.8125rem;color:var(--tinta-3)}
 aside .quem b{display:block;color:var(--tinta);font-weight:600}
@@ -97,6 +99,60 @@ tbody tr.clicavel:hover{background:var(--papel-2)}
 .link-acesso{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
   font-size:.8125rem;word-break:break-all;resize:none;line-height:1.5}
 
+/* CRM de franquia: abas internas, filtros e matriz. */
+.abas-crm{display:flex;gap:6px;flex-wrap:wrap;margin:-6px 0 14px}
+.abas-crm button{border:1px solid var(--linha);background:var(--papel);border-radius:999px;padding:6px 13px;color:var(--tinta-2);font:inherit;font-size:.875rem;cursor:pointer}
+.abas-crm button.ativa{border-color:var(--marca);background:var(--marca-suave);color:var(--marca);font-weight:600}
+.filtros{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.filtros input,.filtros select{border:1px solid var(--linha);border-radius:10px;padding:8px 10px;background:var(--papel);color:var(--tinta);font:inherit}
+.filtros input,.filtros select{width:auto;padding:8px 10px}
+.filtros input{flex:1;min-width:200px}
+section.cartao{margin-bottom:14px}section.cartao>h3{margin-bottom:8px}
+svg.matriz{width:100%;height:auto;display:block}
+svg.matriz .guia{stroke:var(--linha-forte);stroke-dasharray:4 4}
+svg.matriz .eixo{font-size:12px;fill:var(--tinta-3)}
+svg.matriz .nome{font-size:12px;fill:var(--tinta-2)}
+svg.matriz .ponto{fill:var(--sol);stroke:var(--papel);stroke-width:2}
+svg.matriz .ponto.bom{fill:var(--marca)}
+dialog form{max-height:70vh;overflow-y:auto}
+dialog.larga{max-width:860px}
+.grade-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin:8px 0}
+.matriz-gd td.cel-gd input{width:80px;border:0;background:transparent;text-align:right}
+.matriz-gd td.cel-gd.confirmada{background:#e3f3e6}.matriz-gd td.cel-gd.planejada{background:#e6eefb}
+.matriz-gd td.cel-gd.negociacao{background:#fdeedd}.matriz-gd td.cel-gd.sem{background:#f3f3f1}
+.selo.azul{background:#e6eefb;color:#2a4f8f;border-color:#b9cbeb}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{background:#fff6e5;border:1px solid #f0d49a;border-radius:16px;padding:4px 10px;font-size:13px;cursor:pointer}
+.barras{display:flex;align-items:flex-end;gap:4px;height:140px;padding-top:6px}
+.barra{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;gap:2px}
+.barra span{display:block;width:100%;background:#5b8c51;border-radius:3px 3px 0 0}.barra small{font-size:10px;color:#777}
+.mapa-mes{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.dia-mes{border:1px solid #e3e3df;border-radius:6px;padding:4px;min-height:42px;font-size:12px;display:grid}
+.dia-mes.com-visita{background:#e3f3e6}.dia-mes.hoje{outline:2px solid #2a4f8f}
+.semana{display:grid;grid-template-columns:repeat(7,minmax(120px,1fr));gap:6px;overflow-x:auto}
+.dia-semana{border:1px solid #e3e3df;border-radius:8px;padding:6px;min-height:120px;display:grid;align-content:start;gap:4px}
+.cartao-tarefa{text-align:left;border:1px solid #d9d9d4;background:#fff;border-radius:6px;padding:4px 6px;font-size:12px;cursor:pointer}
+.cartao-tarefa.feita{opacity:.55;text-decoration:line-through}
+.desfechos{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.desfechos .botao.ativa{background:#2f5d2a;color:#fff}
+.proposta{margin:8px 0;padding:10px 12px}.proposta-topo{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.registro textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px;border-radius:8px;border:1px solid #d9d9d4;margin-bottom:8px}
+.registro-item{margin:12px 0}.registro-item blockquote{margin:6px 0;padding:6px 10px;border-left:3px solid #c8d9c4;color:#444;white-space:pre-wrap}
+.decidida{margin:4px 0;font-size:13px}.decidida.aprovada{color:#2f5d2a}.decidida.rejeitada{color:#888;text-decoration:line-through}
+.ferramentas{display:grid;gap:6px;margin:0 4px 8px}.busca-global{padding:7px 10px;border:1px solid var(--linha);border-radius:10px;font:inherit;background:var(--papel)}
+.ferramentas-linha{display:flex;gap:6px}aside .ferramentas-linha button{flex:1;text-align:center;border:1px solid var(--linha);padding:6px}
+aside .sino{position:relative;flex:0 0 44px!important}.sino .bolha{position:absolute;top:-4px;right:-4px;background:#c0392b;color:#fff;border-radius:10px;font-size:11px;padding:0 5px;min-width:16px}
+.resultado-busca{display:block;width:100%;text-align:left;border:0;background:none;padding:7px 8px;border-radius:6px;cursor:pointer;font:inherit}.resultado-busca:hover{background:#f0f2ec}.resultado-busca.lida{color:#888}
+.linha-menu{display:flex;gap:6px;align-items:center;padding:2px 0}.linha-menu label{flex:1}
+.linha-trat{display:grid;grid-template-columns:1fr 1fr 90px 120px auto;gap:6px;margin:4px 0;align-items:center}
+.aviso{background:#fff6e5;border:1px solid #f0d49a;border-radius:8px;padding:8px 12px;margin:8px 0}
+.grade-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.campo-l{display:grid;gap:4px}
+.linha-produto,.linha-form{display:grid;grid-template-columns:120px 1fr 90px 100px 140px 1.4fr auto;gap:6px;margin:6px 0;align-items:center}
+.linha-form{grid-template-columns:1fr 90px auto}
+.linha-produto input,.linha-produto select,.linha-form input,.linha-form select{padding:8px;min-width:0}
+.vendedores{margin-bottom:12px}
+.total-pe{font-weight:600;margin-top:10px}
+@media (max-width:760px){.linha-produto{grid-template-columns:1fr 1fr}}
 dialog{border:1px solid var(--linha);border-radius:16px;background:var(--papel);
   color:var(--tinta);padding:20px 22px;max-width:440px;width:92vw;box-shadow:var(--sombra)}
 dialog::backdrop{background:rgba(18,26,16,.45)}
@@ -105,9 +161,10 @@ dialog .fim{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 
 @media (max-width:760px){
   #raiz{grid-template-columns:1fr}
-  aside{flex-direction:row;overflow-x:auto;border-right:none;
+  aside{flex-direction:row;overflow-x:auto;border-right:none;height:auto;z-index:5;
     border-bottom:1px solid var(--linha);padding:10px}
-  aside .marca,aside .quem{display:none}
+  aside .marca,aside .quem,aside .grupo{display:none}
+  aside button{white-space:nowrap}
   main{padding:16px 14px 40px}
 }
 </style>
@@ -115,6 +172,20 @@ dialog .fim{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 <body class="entrando">
 <div id="raiz"></div>
 <dialog id="janela"></dialog>
+<script src="/empresa-comercial.js"></script>
+<script src="/empresa-crm.js"></script>
+<script src="/empresa-oficial.js"></script>
+<script src="/empresa-conferencia.js"></script>
+<script src="/empresa-financeiro.js"></script>
+<script src="/empresa-estoque.js"></script>
+<script src="/empresa-gd.js"></script>
+<script src="/empresa-agenda.js"></script>
+<script src="/empresa-registro.js"></script>
+<script src="/empresa-sync.js"></script>
+<script src="/empresa-gestao.js"></script>
+<script src="/empresa-planejamento.js"></script>
+<script src="/empresa-agrofield.js"></script>
+<script src="/empresa-transversal.js"></script>
 <script src="/empresa.js"></script>
 </body>
 </html>

@@ -34,7 +34,7 @@ const dia = (d) => {
   return new Date(s).toLocaleDateString('pt-BR');
 };
 
-const estado = { token: localStorage.getItem(SESSAO), eu: null, aba: 'painel', safra: null };
+const estado = { token: localStorage.getItem(SESSAO), eu: null, aba: 'painel', safra: localStorage.getItem('colheitai.safra') };
 
 async function api(caminho, { metodo = 'GET', corpo } = {}) {
   const resp = await fetch(caminho, {
@@ -239,32 +239,60 @@ function telaNovaSenha(token, subtitulo = 'Escolha uma senha') {
 
 /* ------------------------------------------------------------------ casca */
 
-const ABAS = [
-  ['painel', 'Painel'],
-  ['pedidos', 'Pedidos'],
-  ['carteira', 'Carteira'],
-  ['funil', 'Funil'],
-  ['catalogo', 'Catálogo'],
-  ['visitas', 'Visitas'],
-  ['caderno', 'Lavoura'],
-  ['campo', 'Do campo'],
-  ['equipe', 'Equipe'],
+// O menu em grupos. Cada entrada aponta para a função que desenha a tela; as
+// telas do CRM de franquia moram nos arquivos empresa-comercial.js e
+// empresa-crm.js, carregados antes deste.
+const GRUPOS = [
+  ['', [['painel', 'Painel'], ['central', 'Central do Dia'], ['agenda', 'Agenda e visitas'], ['registro', 'Registro e IA'], ['aprovacoes', 'Aprovações']]],
+  ['Comercial', [['negocios', 'Negócios'], ['gestao', 'Gestão de carteira'], ['ajustes', 'Ajustes de CRM'], ['pedidosManuais', 'Pedidos lançados'], ['clientes', 'Clientes'], ['canais', 'Canais e parceiros'], ['funil', 'Funil']]],
+  ['Operação', [['pedidos', 'Pedidos'], ['carteira', 'Carteira de produtores'], ['catalogo', 'Catálogo']]],
+  ['Oficial', [['oficial', 'Pedidos da companhia'], ['credito', 'Crédito'], ['importacao', 'Importação'], ['conferencia', 'Conferência da carga']]],
+  ['Financeiro', [['contra', 'Contraprestação'], ['caixa', 'Caixa e despesas']]],
+  ['Estoque e campo', [['estoque', 'Estoques'], ['gd', 'Geração de Demanda'], ['rnc', 'Pós-venda e RNC'], ['visitas', 'Visitas'], ['caderno', 'Lavoura'], ['agrofield', 'Ensaios e solo'], ['campo', 'Do campo'], ['exportar', 'Exportações']]],
+  ['Gestão', [['equipe', 'Equipe'], ['rentabilidade', 'Rentabilidade'], ['planejamento', 'Planejamento e metas'], ['promotor', 'Promotor'], ['mercado', 'Mercado'], ['sync', 'Sincronização'], ['regras', 'Regras da safra'], ['lixeira', 'Lixeira']]],
 ];
+const ABAS = GRUPOS.flatMap(([, itens]) => itens);
+const telas = () => ({
+  painel: telaPainel, pedidos: telaPedidos, carteira: telaCarteira, funil: telaFunil,
+  negocios: telaNegocios, gestao: telaGestaoCarteira, ajustes: telaAjustes,
+  catalogo: telaCatalogo, visitas: telaVisitas, caderno: telaCaderno,
+  campo: telaCampo, equipe: telaEquipe, ...(globalThis.TELAS_CRM ?? {}),
+});
+const SAFRAS = ['24/25', '25/26', '26/27', '27/28'];
 
 function casca() {
   document.body.classList.remove('entrando');
   const lado = el('aside');
   lado.append(el('div', 'marca', 'colheit.ai'));
-  ABAS.forEach(([id, nome]) => {
-    const b = el('button', estado.aba === id ? 'ativa' : '', nome);
-    b.onclick = () => { estado.aba = id; desenhar(); };
-    lado.append(b);
+  const safra = el('select', 'safra-global');
+  safra.setAttribute('aria-label', 'Safra');
+  SAFRAS.forEach((x) => { const o = el('option', null, `Safra ${x}`); o.value = x; safra.append(o); });
+  safra.value = safraAtual();
+  safra.onchange = () => { estado.safra = safra.value; localStorage.setItem('colheitai.safra', safra.value); desenhar(); };
+  lado.append(safra);
+  // Busca, sino e "atualizar tudo" (empresa-transversal.js), quando carregado.
+  if (globalThis.ferramentasDoMenu) lado.append(globalThis.ferramentasDoMenu());
+  const existe = telas();
+  // Menu organizável: ordem e ocultos por usuário, guardados no servidor.
+  const pref = estado.preferencias?.menu ?? { ordem: [], ocultos: [] };
+  const posicao = (id) => { const i = pref.ordem.indexOf(id); return i < 0 ? 1000 : i; };
+  GRUPOS.forEach(([grupo, todos]) => {
+    const itens = todos.filter(([id]) => existe[id] && (!pref.ocultos.includes(id) || estado.aba === id))
+      .map((x, i) => [x, i]).sort((a, b) => (posicao(a[0][0]) - posicao(b[0][0])) || (a[1] - b[1])).map(([x]) => x);
+    if (!itens.length) return;
+    if (grupo) lado.append(el('div', 'grupo', grupo));
+    itens.forEach(([id, nome]) => {
+      const b = el('button', estado.aba === id ? 'ativa' : '', nome);
+      b.onclick = () => { estado.aba = id; desenhar(); };
+      lado.append(b);
+    });
   });
   const quem = el('div', 'quem');
   quem.append(el('b', null, estado.eu?.nome ?? ''),
     el('span', null, `${estado.eu?.tenant ?? ''} · ${estado.eu?.papel ?? ''}`));
   const sairBotao = el('button', null, 'Sair');
   sairBotao.onclick = sair;
+  if (globalThis.janelaOrganizarMenu) { const org = el('button', null, 'Organizar menu'); org.onclick = () => globalThis.janelaOrganizarMenu(GRUPOS, existe); quem.append(org); }
   quem.append(sairBotao);
   lado.append(quem);
 
@@ -1276,7 +1304,10 @@ async function desenhar() {
   // conta que não existe mais devolve 404, não 401, e engolir isso em silêncio
   // deixava a tela em branco sem dizer por quê.
   try {
-    if (!estado.eu) estado.eu = await api('/auth/eu');
+    if (!estado.eu) {
+      estado.eu = await api('/auth/eu');
+      if (estado.eu.tipo === 'usuario') estado.preferencias = await api('/crm/preferencias').catch(() => null);
+    }
     if (estado.eu.tipo !== 'usuario') { sair(); return; }
   } catch (e) {
     if (e.message !== 'sessão expirada') sair();
@@ -1285,15 +1316,7 @@ async function desenhar() {
 
   const main = casca();
   try {
-    if (estado.aba === 'pedidos') await telaPedidos(main);
-    else if (estado.aba === 'carteira') await telaCarteira(main);
-    else if (estado.aba === 'funil') await telaFunil(main);
-    else if (estado.aba === 'catalogo') await telaCatalogo(main);
-    else if (estado.aba === 'visitas') await telaVisitas(main);
-    else if (estado.aba === 'caderno') await telaCaderno(main);
-    else if (estado.aba === 'campo') await telaCampo(main);
-    else if (estado.aba === 'equipe') await telaEquipe(main);
-    else await telaPainel(main);
+    await (telas()[estado.aba] ?? telaPainel)(main);
   } catch (e) {
     main.append(el('p', 'vazio', e.message));
   }
@@ -1590,6 +1613,9 @@ const janelaProduto = () => janela('Novo produto', [
     valor: 'semente' },
   { nome: 'cultura', rotulo: 'Cultura', obrigatorio: false, dica: 'milho, soja…' },
   { nome: 'embalagem', rotulo: 'Embalagem', obrigatorio: false, dica: '60.000 sementes' },
+  { nome: 'hibrido', rotulo: 'Híbrido', obrigatorio: false, dica: 'FS695' },
+  { nome: 'tsi', rotulo: 'TSI (tratamento de sementes)', obrigatorio: false },
+  { nome: 'codigoSap', rotulo: 'Código do material (SAP)', obrigatorio: false },
 ], (v) => api('/catalogo/produtos', { metodo: 'POST', corpo: v }), 'Criar');
 
 const janelaPreco = (p) => janela(`Preço — ${p.nome}`, [

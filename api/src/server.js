@@ -17,6 +17,22 @@ import { rotasFunil } from './modulos/funil/rotas.js';
 import { rotasCaderno } from './modulos/caderno/rotas.js';
 import { rotasMidia } from './modulos/midia/rotas.js';
 import { rotasPainel } from './modulos/painel/rotas.js';
+import { rotasComercial } from './modulos/comercial/rotas.js';
+import { rotasClientes } from './modulos/clientes/rotas.js';
+import { rotasOficial } from './modulos/oficial/rotas.js';
+import { rotasImportacao } from './modulos/importacao/rotas.js';
+import { rotasFinanceiro } from './modulos/financeiro/rotas.js';
+import { rotasEstoque } from './modulos/estoque/rotas.js';
+import { rotasGd } from './modulos/gd/rotas.js';
+import { rotasExportacao } from './modulos/exportacao/rotas.js';
+import { rotasAgenda } from './modulos/agenda/rotas.js';
+import { rotasRegistro } from './modulos/ia/rotas.js';
+import { rotasSync } from './modulos/sync/rotas.js';
+import { rotasGestao, rotasPromotor, rotasMercado } from './modulos/gestao/rotas.js';
+import { rotasTransversal } from './modulos/transversal/rotas.js';
+import { rotasConferencia } from './modulos/conferencia/rotas.js';
+import { rotasPlanejamento } from './modulos/planejamento/rotas.js';
+import { rotasCampo } from './modulos/campo/rotas.js';
 import { ligarSeAutorizado } from './modulos/captura/extrator.js';
 import { ligarSeConfigurado } from './modulos/auth/correio.js';
 import { garantirAdminFixo, redefinirAdminUmaVez } from './admin-fixo.js';
@@ -74,6 +90,24 @@ export function criarApp() {
   api.use('/caderno', rotasCaderno);
   api.use('/midia', rotasMidia);
   api.use('/painel', rotasPainel);
+  api.use('/comercial', rotasComercial);
+  api.use('/clientes', rotasClientes);
+  api.use('/oficial', rotasOficial);
+  api.use('/importacoes', rotasImportacao);
+  api.use('/financeiro', rotasFinanceiro);
+  api.use('/estoque', rotasEstoque);
+  api.use('/gd', rotasGd);
+  api.use('/exportacoes', rotasExportacao);
+  api.use('/agenda', rotasAgenda);
+  api.use('/registro', rotasRegistro);
+  api.use('/sync', rotasSync);
+  api.use('/gestao', rotasGestao);
+  api.use('/promotor', rotasPromotor);
+  api.use('/mercado', rotasMercado);
+  api.use('/crm', rotasTransversal);
+  api.use('/conferencia', rotasConferencia);
+  api.use('/planejamento', rotasPlanejamento);
+  api.use('/agrofield', rotasCampo);
 
   // Moderação de cadastro. Sessão de plataforma, que não tem tenant — e por
   // isso não alcança nenhuma das rotas acima nem as tabelas por trás delas.

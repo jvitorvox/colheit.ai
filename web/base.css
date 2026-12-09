@@ -107,3 +107,8 @@ label.rotulo{display:block}
 .faixa{background:var(--sol-suave);border:1px solid var(--sol);border-radius:12px;
   padding:12px 14px;margin-bottom:12px;font-size:.9375rem;color:var(--tinta-2)}
 .faixa strong{color:var(--tinta)}
+
+/* Assistente do Registro */
+.conversa { display: flex; flex-direction: column; gap: .4rem; margin-bottom: .6rem; }
+.conversa .fala-pessoa { align-self: flex-end; background: #eef4ea; border-radius: 10px; padding: .4rem .7rem; max-width: 80%; margin: 0; }
+.conversa .fala-ia { align-self: flex-start; background: #f4f4f1; border-radius: 10px; padding: .4rem .7rem; max-width: 80%; margin: 0; white-space: pre-wrap; }

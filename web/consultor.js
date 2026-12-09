@@ -181,6 +181,34 @@ async function subirFotos(item) {
   return ids;
 }
 
+/* ------------------------------------------------ a sincronização central */
+//
+// Escritas comerciais saem pelo lote da central (/sync/lote): o servidor guarda
+// cada item pelo clienteId e, se der conflito ou recusa, o item fica na fila
+// central para alguém resolver no console — não preso neste aparelho. O lote
+// também conta o que ainda ficou aqui, para o gestor ver trabalho parado.
+
+const SYNC_POR_CAMINHO = { 'POST /comercial/pedidos-manuais': 'pedido_manual', 'POST /agenda/tarefas': 'tarefa', 'POST /registro': 'registro' };
+
+function idDispositivo() {
+  let id = localStorage.getItem('colheitai-dispositivo');
+  if (!id) { id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`; localStorage.setItem('colheitai-dispositivo', id); }
+  return id;
+}
+
+async function entregarNaCentral(item, tipo) {
+  const resto = estado.saida.filter((i) => i.clienteId !== item.clienteId && !i.recusado);
+  const r = await api('/sync/lote', { metodo: 'POST', corpo: {
+    dispositivo: idDispositivo(), descricao: navigator.userAgent.slice(0, 120),
+    pendentes: resto.length, maisAntigoEm: resto.map((i) => i.em).sort()[0] ?? null,
+    itens: [{ tipo, clienteId: item.clienteId, alvoId: item.alvoId, em: item.em, corpo: item.corpo }],
+  } });
+  if (r.parou) { const e = new Error(r.parou.erro); e.status = 503; throw e; }
+  const res = r.resultados[0];
+  if (res && res.status !== 'ok' && res.status !== 'descartado') estado.naCentral = (estado.naCentral ?? 0) + 1;
+  return res;
+}
+
 /**
  * Entrega um item da fila ao servidor, conforme o que ele é.
  *
@@ -192,6 +220,13 @@ async function subirFotos(item) {
  * mesmo número no mesmo talhão.
  */
 function entregar(item) {
+  // Item genérico: qualquer escrita da API que aceite clienteId. É o que deixa
+  // o pedido, a tarefa e a ficha saírem sem sinal pela mesma fila.
+  if (item.tipo === 'api') {
+    const tipo = item.syncTipo ?? SYNC_POR_CAMINHO[`${item.metodo ?? 'POST'} ${item.caminho}`];
+    if (tipo) return entregarNaCentral(item, tipo);
+    return api(item.caminho, { metodo: item.metodo ?? 'POST', corpo: item.corpo });
+  }
   if (item.tipo === 'colheita') {
     return api(`/caderno/plantios/${item.plantioId}/colheita`, {
       metodo: 'POST', corpo: item.corpo,
@@ -227,6 +262,11 @@ async function escoar() {
           // na fila e sai quando o consultor entrar de novo.
           estado.sessaoExpirada = true;
           break;
+        }
+        if (erro.status === 409 && item.tipo === 'api') {
+          // Conflito (a ficha mudou, ou é duplicado): não some, vai para conflitos.
+          await enfileirar({ ...item, recusado: `conflito: ${erro.message}`, conflito: true });
+          continue;
         }
         if (erro.status >= 400 && erro.status < 500) {
           await enfileirar({ ...item, recusado: erro.message });
@@ -527,6 +567,59 @@ function telaVisita(app, f) {
 
   barra.append(botao, erro);
   app.append(barra);
+  // Fora do caminho da H1: o pedido é outra tela, aberta só por quem precisa.
+  const pedido = el('button', 'botao vazado largo', 'Lançar pedido deste cliente');
+  pedido.onclick = () => { clearInterval(relogio); estado.tela = { pedido: f }; desenhar(); };
+  app.append(pedido);
+}
+
+/* ---------------------------------------------- lançar pedido (folha rápida) */
+
+const STATUS_PEDIDO_APP = [['inserido', 'Inserido'], ['aguardando', 'Aguardando aprovação'], ['parcial', 'Parcial'], ['faturado', 'Faturado']];
+
+/**
+ * Cliente → produto → sacas → status. Grava na fila do aparelho na hora; o
+ * envio corre por fora, como a visita.
+ */
+function telaPedido(app, f) {
+  app.append(cabecalho(`Pedido · ${f.produtor}`, 'produto, sacas e status', true));
+  const c = el('div', 'cartao');
+  const produto = el('input'); produto.placeholder = 'Híbrido (ex.: FS695)'; produto.autocapitalize = 'characters';
+  const sacas = el('input'); sacas.type = 'number'; sacas.inputMode = 'decimal'; sacas.placeholder = 'Sacas';
+  c.append(el('p', 'rotulo', 'Produto'), produto, el('div', 'campo'), el('p', 'rotulo', 'Sacas'), sacas, el('div', 'campo'), el('p', 'rotulo', 'Status'));
+  const chips = el('div', 'chips');
+  let status = 'inserido';
+  STATUS_PEDIDO_APP.forEach(([id, rotulo]) => {
+    const b = el('button', id === status ? 'ativo' : null, rotulo);
+    b.type = 'button';
+    b.onclick = () => { status = id; chips.querySelectorAll('button').forEach((x) => x.classList.remove('ativo')); b.classList.add('ativo'); };
+    chips.append(b);
+  });
+  c.append(chips);
+  app.append(c);
+  const erro = el('p', 'erro');
+  const ok = el('button', 'botao largo', 'Lançar pedido');
+  ok.onclick = async () => {
+    const sc = Number(sacas.value);
+    if (!produto.value.trim() || !(sc > 0)) { erro.textContent = 'Informe o produto e as sacas.'; return; }
+    ok.disabled = true;
+    const clienteId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    const agora = new Date();
+    const safra = agora.getMonth() >= 5 ? `${String(agora.getFullYear()).slice(2)}/${String(agora.getFullYear() + 1).slice(2)}`
+      : `${String(agora.getFullYear() - 1).slice(2)}/${String(agora.getFullYear()).slice(2)}`;
+    const item = {
+      tipo: 'api', caminho: '/comercial/pedidos-manuais', metodo: 'POST', clienteId, em: agora.toISOString(), produtor: f.produtor,
+      resumo: `Pedido · ${produto.value.trim().toUpperCase()} · ${sc} sc · ${STATUS_PEDIDO_APP.find(([k]) => k === status)[1]}`,
+      corpo: { clienteId, produtorId: f.produtor_id, safra, cultivar: produto.value.trim(), sacas: sc, status },
+    };
+    try { await enfileirar(item); } catch { erro.textContent = 'Não consegui guardar aqui.'; ok.disabled = false; return; }
+    estado.tela = null;
+    estado.ultimaGravada = null;
+    await lerFilaDeSaida();
+    desenhar();
+    escoar();
+  };
+  app.append(ok, erro);
 }
 
 /* ------------------------------------------------------- resultado da safra */
@@ -755,6 +848,7 @@ function telaSaida(app) {
   const aviso = avisoDeSinal();
   if (aviso) app.append(aviso);
 
+  if (estado.naCentral) app.append(el('p', 'sub', `${estado.naCentral} item(ns) chegaram com conflito ou recusa e esperam na fila central (console › Sincronização).`));
   if (estado.saida.length === 0) {
     app.append(el('p', 'vazio', 'Tudo enviado.'));
     return;
@@ -777,7 +871,7 @@ function telaSaida(app) {
       c.append(topo);
       // A fila mistura visita e colheita; o resumo diz o que cada uma é, senão
       // a colheita apareceria como uma visita sem estádio e sem duração.
-      c.append(el('p', 'sub', (i.tipo === 'colheita'
+      c.append(el('p', 'sub', (i.tipo === 'api' ? [i.resumo] : i.tipo === 'colheita'
         ? [`${num(i.corpo.produtividadeScHa)} sc/ha`,
           i.corpo.umidade ? `${num(i.corpo.umidade)}% de umidade` : null]
         : [
@@ -828,6 +922,7 @@ function desenhar() {
 
   if (estado.tela?.visita) { telaVisita(app, estado.tela.visita); return; }
   if (estado.tela?.colheita) { telaColheita(app, estado.tela.colheita); return; }
+  if (estado.tela?.pedido) { telaPedido(app, estado.tela.pedido); return; }
 
   // Fica até o consultor fazer outra coisa, e não se apaga sozinho: `escoar()`
   // redesenha a tela logo depois de gravar, e um aviso de uma passagem só
