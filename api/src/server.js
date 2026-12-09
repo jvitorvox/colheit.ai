@@ -30,6 +30,7 @@ import { rotasRegistro } from './modulos/ia/rotas.js';
 import { rotasSync } from './modulos/sync/rotas.js';
 import { rotasGestao, rotasPromotor, rotasMercado } from './modulos/gestao/rotas.js';
 import { rotasTransversal } from './modulos/transversal/rotas.js';
+import { rotasConferencia } from './modulos/conferencia/rotas.js';
 import { rotasPlanejamento } from './modulos/planejamento/rotas.js';
 import { rotasCampo } from './modulos/campo/rotas.js';
 import { ligarSeAutorizado } from './modulos/captura/extrator.js';
@@ -104,6 +105,7 @@ export function criarApp() {
   api.use('/promotor', rotasPromotor);
   api.use('/mercado', rotasMercado);
   api.use('/crm', rotasTransversal);
+  api.use('/conferencia', rotasConferencia);
   api.use('/planejamento', rotasPlanejamento);
   api.use('/agrofield', rotasCampo);
 
