@@ -270,9 +270,15 @@ function casca() {
   safra.value = safraAtual();
   safra.onchange = () => { estado.safra = safra.value; localStorage.setItem('colheitai.safra', safra.value); desenhar(); };
   lado.append(safra);
+  // Busca, sino e "atualizar tudo" (empresa-transversal.js), quando carregado.
+  if (globalThis.ferramentasDoMenu) lado.append(globalThis.ferramentasDoMenu());
   const existe = telas();
+  // Menu organizável: ordem e ocultos por usuário, guardados no servidor.
+  const pref = estado.preferencias?.menu ?? { ordem: [], ocultos: [] };
+  const posicao = (id) => { const i = pref.ordem.indexOf(id); return i < 0 ? 1000 : i; };
   GRUPOS.forEach(([grupo, todos]) => {
-    const itens = todos.filter(([id]) => existe[id]);
+    const itens = todos.filter(([id]) => existe[id] && (!pref.ocultos.includes(id) || estado.aba === id))
+      .map((x, i) => [x, i]).sort((a, b) => (posicao(a[0][0]) - posicao(b[0][0])) || (a[1] - b[1])).map(([x]) => x);
     if (!itens.length) return;
     if (grupo) lado.append(el('div', 'grupo', grupo));
     itens.forEach(([id, nome]) => {
@@ -286,6 +292,7 @@ function casca() {
     el('span', null, `${estado.eu?.tenant ?? ''} · ${estado.eu?.papel ?? ''}`));
   const sairBotao = el('button', null, 'Sair');
   sairBotao.onclick = sair;
+  if (globalThis.janelaOrganizarMenu) { const org = el('button', null, 'Organizar menu'); org.onclick = () => globalThis.janelaOrganizarMenu(GRUPOS, existe); quem.append(org); }
   quem.append(sairBotao);
   lado.append(quem);
 
@@ -1297,7 +1304,10 @@ async function desenhar() {
   // conta que não existe mais devolve 404, não 401, e engolir isso em silêncio
   // deixava a tela em branco sem dizer por quê.
   try {
-    if (!estado.eu) estado.eu = await api('/auth/eu');
+    if (!estado.eu) {
+      estado.eu = await api('/auth/eu');
+      if (estado.eu.tipo === 'usuario') estado.preferencias = await api('/crm/preferencias').catch(() => null);
+    }
     if (estado.eu.tipo !== 'usuario') { sair(); return; }
   } catch (e) {
     if (e.message !== 'sessão expirada') sair();
