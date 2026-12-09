@@ -12,7 +12,7 @@ import { regra } from '../comercial/repository.js';
 export const INDICADORES = {
   vendas: { nome: 'Vendas (sc)', alvo: 500, peso: 30, fonte: 'auto' },
   eventos: { nome: 'Eventos', alvo: 8, peso: 20, fonte: 'lancamento' },
-  comparativos: { nome: 'Comparativos', alvo: 20, peso: 15, fonte: 'lancamento' },
+  comparativos: { nome: 'Comparativos (caderno + lançados)', alvo: 20, peso: 15, fonte: 'lancamento' },
   novas_areas: { nome: 'Novas áreas (excelência 40)', alvo: 20, peso: 10, fonte: 'auto' },
   acompanhadas: { nome: 'Áreas acompanhadas (máx. 80)', alvo: 60, peso: 10, fonte: 'auto' },
   avaliacoes: { nome: 'Avaliações', alvo: 240, peso: 5, fonte: 'auto' },
@@ -72,9 +72,14 @@ async function calcular(cx, safra, u, valores) {
     select indicador, sum(quantidade) filter (where completo) q, count(*) filter (where not completo)::int incompletos
       from meta_lancamento where safra = $1 and usuario_id = $2 group by indicador`, [safra, u]);
   const manual = (k) => Number(lanc.find((l) => l.indicador === k)?.q ?? 0);
+  // Comparativo do caderno com o protocolo completo conta sozinho; o lançado à mão soma.
+  const { rows: [ens] } = await cx.query(`
+    select count(*)::int n from ensaio e where e.safra = $1 and e.por_usuario = $2 and e.tipo = 'comparativo' and e.status <> 'cancelado'
+       and e.talhao_id is not null and e.manejo is not null and e.semeadura_acompanhada and e.identificacao_fisica
+       and (select count(distinct t.cultivar) from ensaio_tratamento t where t.ensaio_id = e.id) >= 2`, [safra, u]);
 
   const realizado = {
-    vendas: r2(Number(vend.sc)), eventos: manual('eventos'), comparativos: manual('comparativos'), novas_areas: gd.areas,
+    vendas: r2(Number(vend.sc)), eventos: manual('eventos'), comparativos: manual('comparativos') + ens.n, novas_areas: gd.areas,
     acompanhadas: gd.acompanhadas, avaliacoes: av.n, emplacamento: manual('emplacamento'), carteira: cart.n,
     relacionamento: r2(rel.visitas / rel.semanas), protocolo: manual('protocolo'), north_show: manual('north_show'),
   };

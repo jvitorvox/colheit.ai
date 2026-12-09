@@ -248,7 +248,7 @@ const GRUPOS = [
   ['Operação', [['pedidos', 'Pedidos'], ['carteira', 'Carteira de produtores'], ['catalogo', 'Catálogo']]],
   ['Oficial', [['oficial', 'Pedidos da companhia'], ['credito', 'Crédito'], ['importacao', 'Importação']]],
   ['Financeiro', [['contra', 'Contraprestação'], ['caixa', 'Caixa e despesas']]],
-  ['Estoque e campo', [['estoque', 'Estoques'], ['gd', 'Geração de Demanda'], ['rnc', 'Pós-venda e RNC'], ['visitas', 'Visitas'], ['caderno', 'Lavoura'], ['campo', 'Do campo'], ['exportar', 'Exportações']]],
+  ['Estoque e campo', [['estoque', 'Estoques'], ['gd', 'Geração de Demanda'], ['rnc', 'Pós-venda e RNC'], ['visitas', 'Visitas'], ['caderno', 'Lavoura'], ['agrofield', 'Ensaios e solo'], ['campo', 'Do campo'], ['exportar', 'Exportações']]],
   ['Gestão', [['equipe', 'Equipe'], ['rentabilidade', 'Rentabilidade'], ['planejamento', 'Planejamento e metas'], ['promotor', 'Promotor'], ['mercado', 'Mercado'], ['sync', 'Sincronização'], ['regras', 'Regras da safra'], ['lixeira', 'Lixeira']]],
 ];
 const ABAS = GRUPOS.flatMap(([, itens]) => itens);
