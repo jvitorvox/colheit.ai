@@ -21,7 +21,9 @@ async function opcoesComerciais() {
 
 async function telaNegocios(main) {
   const safra = encodeURIComponent(safraAtual());
-  const { linhas, indicadores: ind } = await api(`/comercial/negocios?safra=${safra}`);
+  const segs = (await api(`/planejamento/segmentos?safra=${safra}`).catch(() => ({ segmentos: [] }))).segmentos.filter((x) => x.ativo);
+  if (estado.segmentoNegocios && !segs.some((x) => x.id === estado.segmentoNegocios)) estado.segmentoNegocios = '';
+  const { linhas, indicadores: ind } = await api(`/comercial/negocios?safra=${safra}${estado.segmentoNegocios ? `&segmentoId=${estado.segmentoNegocios}` : ''}`);
 
   const novo = el('button', 'botao vazado', 'Novo negócio');
   novo.onclick = () => janelaNegocio();
@@ -30,7 +32,8 @@ async function telaNegocios(main) {
   const canal = el('button', 'botao vazado', 'Novo canal');
   canal.onclick = () => janelaCanal();
   main.append(cabecalho('Negócios', `safra ${safraAtual()} · toda possibilidade real de venda, com ou sem pedido`,
-    [canal, novo, venda]));
+    [...(segs.length ? [(() => { const f = el('select'); [['', 'Todos os segmentos'], ...segs.map((x) => [x.id, x.nome])].forEach(([v, r]) => { const o = el('option', null, r); o.value = v; f.append(o); });
+      f.value = estado.segmentoNegocios ?? ''; f.onchange = () => { estado.segmentoNegocios = f.value; desenhar(); }; return f; })()] : []), canal, novo, venda]));
 
   const n = el('div', 'numeros');
   n.append(

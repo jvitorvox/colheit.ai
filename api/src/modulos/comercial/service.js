@@ -195,11 +195,18 @@ export function atualizarNegocio(ctx, id, corpo = {}) {
   });
 }
 
-export function listarNegocios(ctx, { safra, produtorId, aberto } = {}) {
+export function listarNegocios(ctx, { safra, produtorId, aberto, segmentoId } = {}) {
   if (produtorId) uuidValido(produtorId, 'produtorId');
+  if (segmentoId) uuidValido(segmentoId, 'segmentoId');
   const ab = aberto === undefined ? null : aberto === 'true' || aberto === true;
   return comContexto(ctx, async (cx) => {
-    const linhas = (await repo.listarNegocios(cx, { safra, produtorId, aberto: ab })).map(formatarNegocio);
+    let linhas = (await repo.listarNegocios(cx, { safra, produtorId, aberto: ab })).map(formatarNegocio);
+    // Filtro por segmento do portfólio: os híbridos do segmento.
+    if (segmentoId) {
+      const { rows } = await cx.query('select cultivares from segmento where id = $1', [segmentoId]);
+      const hs = new Set(rows[0]?.cultivares ?? []);
+      linhas = linhas.filter((n) => n.cultivar && hs.has(n.cultivar));
+    }
     const abertos = linhas.filter((n) => n.aberto);
     return {
       linhas,
